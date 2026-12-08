@@ -365,6 +365,29 @@
   /* Install sheet (same bilingual spans as the guide) */
   #installOverlay.lang-en .gzh { display:none; }
   #installOverlay.lang-zh .gen { display:none; }
+  /* Auto install banner: slim non-modal bar under the header, shown once
+     per session after a video loads and only while the app is installable.
+     Hidden by default; JS sets display:flex when it shows. */
+  #installBanner {
+    display:none; align-items:center; gap:8px; flex-wrap:wrap;
+    background:#1c1c1c; color:#fff; border-bottom:2px solid #ffdd33;
+    padding:8px 12px; font-size:0.9rem;
+  }
+  #installBannerText { flex:1 1 200px; }
+  #installBannerGoBtn {
+    background:#ffdd33; color:#111; border:none; border-radius:16px;
+    padding:6px 14px; font-weight:700; cursor:pointer; white-space:nowrap;
+  }
+  #installBannerHideBtn {
+    background:none; border:none; color:#aaa; text-decoration:underline;
+    font-size:0.85rem; cursor:pointer; white-space:nowrap;
+  }
+  #installBannerCloseBtn {
+    background:none; border:none; color:#aaa; font-size:1rem;
+    cursor:pointer; padding:2px 6px;
+  }
+  body.light-theme #installBanner { background:#fff8d6; color:#111; border-bottom-color:#e6b800; }
+  body.light-theme #installBannerHideBtn, body.light-theme #installBannerCloseBtn { color:#666; }
   /* Privacy policy sheet (same bilingual spans as the guide) */
   #privacyOverlay.lang-en .gzh { display:none; }
   #privacyOverlay.lang-zh .gen { display:none; }
@@ -503,6 +526,12 @@
 </header>
 
 <div id="app">
+  <div id="installBanner" style="display:none;">
+    <span id="installBannerText">📲 Add FormBuddy to your home screen for quick access</span>
+    <button id="installBannerGoBtn" onclick="onInstallBannerGo()">Install</button>
+    <button id="installBannerHideBtn" onclick="dismissInstallBanner(true)">Don't show again</button>
+    <button id="installBannerCloseBtn" onclick="dismissInstallBanner(false)" aria-label="Close">✕</button>
+  </div>
   <div id="player-container">
     <div class="video-wrapper" id="stage">
       <video id="videoPlayer" crossorigin="anonymous" loop playsinline webkit-playsinline style="display:none;"></video>
@@ -887,6 +916,8 @@
       guideClose: "✕ 关闭",
       btnInstall: "📲 安装到主屏幕",
       installHide: "不再提示",
+      installBannerText: "📲 安装到主屏幕，下次一点就开",
+      installBannerGo: "安装",
       btnPrivacy: "🔒 隐私政策",
       privacyAccept: "✓ 我已阅读并同意",
       privacyLater: "以后再说",
@@ -1056,6 +1087,8 @@
       guideClose: "✕ Close",
       btnInstall: "📲 Install App",
       installHide: "Don't show again",
+      installBannerText: "📲 Add FormBuddy to your home screen for quick access",
+      installBannerGo: "Install",
       btnPrivacy: "🔒 Privacy",
       privacyAccept: "✓ I have read and agree",
       privacyLater: "Not now",
@@ -1983,6 +2016,8 @@
         });
         updateStatus('statusPlaying');
         warmUpPose(); // preload the pose model in the background — the first freeze used to wait ~15s for it
+        videoLoadedForInstall = true; // engagement for the auto install banner
+        maybeShowInstallBanner();
         requestAnimationFrame(processVideoFrame);
       };
 
@@ -2774,6 +2809,7 @@
     document.getElementById('titleCoachUpload').innerText = t.titleCoachUpload;
     document.getElementById('btnGuide').innerText = t.btnGuide;
     syncInstallBtnLabel(); // install button label follows the new language
+    syncInstallBannerLang(); // auto install banner follows the new language
     syncGuideLang(); // guide body + close buttons follow the new language
     syncInstallLang(); // install sheet follows the new language, like the guide
     syncPrivacyBtnLabel(); // header privacy button follows the new language
@@ -3333,6 +3369,46 @@
     const hideBtn = document.getElementById('installHideBtn');
     if (hideBtn) hideBtn.innerText = i18n[currentLang].installHide;
   }
+  // ---- Auto install banner (2026-12-08, follow-up to the 10-28 PWA item) ----
+  // The header button waits for the coach to notice it, so after a real
+  // video loads (real engagement) we surface one slim banner — once per
+  // session, only while the app is actually installable, and never after
+  // the coach said "don't show again" or installed. ✕ hides it for this
+  // session only; "don't show again" persists like the sheet's own link.
+  let installBannerShownThisSession = false;
+  let videoLoadedForInstall = false;
+  function maybeShowInstallBanner() {
+    const banner = document.getElementById('installBanner');
+    if (!banner || installBannerShownThisSession) return;
+    if (installDismissed() || isStandalone()) return;
+    if (!(deferredInstallPrompt !== null || isIOSDevice())) return;
+    if (!videoLoadedForInstall) return;
+    const pv = document.getElementById('privacyOverlay');
+    if (pv && pv.style.display === 'block') return; // don't compete with the consent sheet
+    syncInstallBannerLang();
+    banner.style.display = 'flex';
+    installBannerShownThisSession = true;
+  }
+  function syncInstallBannerLang() {
+    const t = document.getElementById('installBannerText');
+    if (t) t.innerText = i18n[currentLang].installBannerText;
+    const go = document.getElementById('installBannerGoBtn');
+    if (go) go.innerText = i18n[currentLang].installBannerGo;
+    const hide = document.getElementById('installBannerHideBtn');
+    if (hide) hide.innerText = i18n[currentLang].installHide;
+  }
+  function onInstallBannerGo() {
+    dismissInstallBanner(false); // hide the banner; the prompt/sheet takes over
+    onInstallBtnClick();
+  }
+  function dismissInstallBanner(persist) {
+    if (persist) {
+      try { localStorage.setItem(INSTALL_DISMISSED_KEY, '1'); } catch (e) {}
+    }
+    const banner = document.getElementById('installBanner');
+    if (banner) banner.style.display = 'none';
+    updateInstallBtn();
+  }
   function onInstallBtnClick() {
     if (deferredInstallPrompt) {
       const p = deferredInstallPrompt;
@@ -3367,6 +3443,7 @@
     e.preventDefault();
     deferredInstallPrompt = e;
     updateInstallBtn();
+    maybeShowInstallBanner(); // prompt may arrive after a video already loaded
   });
   window.addEventListener('appinstalled', () => {
     deferredInstallPrompt = null;
