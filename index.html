@@ -844,6 +844,7 @@
       statusPlaying: "视频流畅播放中",
       statusPlayFailed: "⚠️ 播放没启动，再点一次播放键",
       statusAnalyzing: "锁定解析中",
+      poseUnavailable: "姿态分析暂不可用（模型未加载），其他功能照常使用",
       statusSaved: "定格分析节点已保存",
       statusStudentView: "学员视图模式",
       statusCoachView: "教练视图模式",
@@ -1015,6 +1016,7 @@
       statusPlaying: "Video Playing Smoothly",
       statusPlayFailed: "⚠️ Playback didn't start — tap Play again",
       statusAnalyzing: "Analyzing Frame",
+      poseUnavailable: "Pose analysis unavailable (model failed to load) — other features still work",
       statusSaved: "Freeze point saved",
       statusStudentView: "Student Mode",
       statusCoachView: "Coach Mode",
@@ -1327,19 +1329,31 @@
     { id: 101, time: 1.4, timeStr: "00:01.4", angles: { rightKnee: 168, leftKnee: 172, guardElbow: 78 } }
   ]; 
 
-  const pose = new Pose({
-    locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/${file}`
-  });
+  // Pose model CDN may fail (offline / blocked network): an unguarded
+  // `new Pose()` throws at the top level and the whole inline script dies,
+  // leaving only static HTML — every let/const after it (clearPenArm,
+  // clearingAllPoints, ...) stays in TDZ and switchRole/renderTimelinePoints
+  // throw on touch. Guard construction so the app still works: freeze/pause
+  // analysis just reports "pose unavailable", everything else is unaffected.
+  let pose = null;
+  try {
+    pose = new Pose({
+      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/${file}`
+    });
 
-  pose.setOptions({
-    modelComplexity: 0,
-    smoothLandmarks: true,
-    enableSegmentation: false,
-    minDetectionConfidence: 0.5,
-    minTrackingConfidence: 0.5
-  });
+    pose.setOptions({
+      modelComplexity: 0,
+      smoothLandmarks: true,
+      enableSegmentation: false,
+      minDetectionConfidence: 0.5,
+      minTrackingConfidence: 0.5
+    });
 
-  pose.onResults(onPoseResults);
+    pose.onResults(onPoseResults);
+  } catch (e) {
+    console.warn('Pose model failed to load — pose analysis disabled', e);
+    pose = null;
+  }
 
   // Pose model warm-up (2026-11-06 small improvement: the first freeze after
   // upload used to take ~15s — the MediaPipe wasm/model downloads and
@@ -1359,6 +1373,7 @@
   let poseWarmupStale = false;
   const POSE_WARMUP_TIMEOUT_MS = 30000;
   function warmUpPose() {
+    if (!pose) return; // model never loaded: nothing to warm up, stay silent
     if (poseWarmedUp || poseWarmupPromise || isDemoMode) return;
     if (video.readyState < 2 || !video.videoWidth) return;
     isProcessingFrame = true; // a freeze during warm-up waits (trigger awaits the promise), never sends a second pose.send
@@ -2098,6 +2113,8 @@
 
   async function triggerFrameAnalysis() {
     if (isDemoMode || currentRole !== 'Coach') return;
+    if (!pose) return; // model never loaded: pause/seek stays silent (no
+    // toast spam on every seek); freezeAndAnalyze toasts once per freeze
     // A warm-up still in flight owns the pose pipeline: wait for its
     // callback to be consumed before sending, so results stay in order and
     // a freeze never snapshots the warm-up frame's landmarks.
@@ -2154,8 +2171,17 @@
     }
     video.pause();
     const beforeResults = lastPoseResults;
-    await triggerFrameAnalysis();
-    const fresh = await waitForFreshPoseResults(beforeResults);
+    // Pose model never loaded (CDN blocked/offline): still save the freeze
+    // point (no angles — the card shows —, same as a failed analysis) and
+    // tell the coach once why there is no skeleton, instead of waiting
+    // 1.2s for a fresh result that can never arrive.
+    let fresh = false;
+    if (pose) {
+      await triggerFrameAnalysis();
+      fresh = await waitForFreshPoseResults(beforeResults);
+    } else {
+      showNoteToast(i18n[currentLang].poseUnavailable);
+    }
 
     const timeSec = video.currentTime;
     const timeStr = formatTime(timeSec);
