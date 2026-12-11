@@ -567,6 +567,16 @@
       <div class="control-row">
         <div class="control-group" id="grpPlayback">
           <button id="btnPlayPause" onclick="togglePlay()">⏯️ Play / Pause</button>
+          <span id="speedWrap" style="display:inline-flex; align-items:center; gap:6px; font-size:0.85rem; font-weight:600;">
+            <span id="speedLabel">🐢 Speed</span>
+            <select id="speedSelect" style="padding:6px 8px;" onchange="setPlaybackRate(this.value)">
+              <option value="0.25">0.25×</option>
+              <option value="0.5">0.5×</option>
+              <option value="0.75">0.75×</option>
+              <option value="1" selected>1×</option>
+              <option value="1.5">1.5×</option>
+            </select>
+          </span>
           <button id="playFeedbackBtn" style="display:none;" onclick="playFeedback()">▶️ Play Audio</button>
         </div>
         <div class="control-group" id="grpFreeze">
@@ -960,6 +970,7 @@
       penNeedRec: "录制中才能画笔标注",
       penTip: "在冻结帧上画圈画箭头，笔画随录制保存",
       zoomLabel: "🔍 特写",
+      speedLabel: "🐢 速度",
       zoomOff: "关闭",
       zoomNeedPause: "请先暂停视频再设特写",
       zoomTapHint: "点画面选特写焦点",
@@ -1132,6 +1143,7 @@
       penNeedRec: "Start recording to use the pen",
       penTip: "Draw circles and arrows on the frozen frame; strokes are saved with the recording",
       zoomLabel: "🔍 Zoom",
+      speedLabel: "🐢 Speed",
       zoomOff: "Off",
       zoomNeedPause: "Pause the video before setting a zoom",
       zoomTapHint: "Tap the frame to set the zoom focus",
@@ -1196,6 +1208,42 @@
   let zoomFocus = [0.5, 0.5];  // normalized focus point, defaults to body center
   let previewZoom = null;      // active during replay: {mag, fx, fy, until}
   let exportZoom = null;       // active during export: {mag, fx, fy, until}
+
+  // ---- Slow-motion playback speed: 0.25x-1.5x for frame-by-frame form
+  // checks. The coach's choice persists; changes made while recording are
+  // logged as 'rate' events so replay/export follow the same speed, and
+  // replay/export restore the live speed when they end.
+  const PLAYBACK_RATES = [0.25, 0.5, 0.75, 1, 1.5];
+  const PLAYBACK_RATE_KEY = 'formbuddy_playback_rate_v1';
+  let playbackRate = 1;
+  function applyPlaybackRate(rate) {
+    video.playbackRate = rate;
+    video.defaultPlaybackRate = rate; // survives loading a new video src
+  }
+  function loadPlaybackRate() {
+    try {
+      const v = parseFloat(localStorage.getItem(PLAYBACK_RATE_KEY));
+      if (PLAYBACK_RATES.includes(v)) playbackRate = v;
+    } catch (e) {}
+    applyPlaybackRate(playbackRate);
+  }
+  function syncSpeedUI() {
+    const sel = document.getElementById('speedSelect');
+    if (sel) sel.value = String(playbackRate);
+    const lbl = document.getElementById('speedLabel');
+    if (lbl) lbl.innerText = i18n[currentLang].speedLabel;
+  }
+  function setPlaybackRate(v) {
+    const f = parseFloat(v);
+    if (!PLAYBACK_RATES.includes(f)) { syncSpeedUI(); return; }
+    playbackRate = f;
+    try { localStorage.setItem(PLAYBACK_RATE_KEY, String(f)); } catch (e) {}
+    // During replay/export the timeline owns the speed; the new choice
+    // takes over again when they end (stopReplay/cleanupExportState).
+    if (!isReplaying && !isExporting) applyPlaybackRate(f);
+    if (isRecording) logRecEvent({ type: 'rate', videoTime: r2(video.currentTime), rate: f });
+    syncSpeedUI();
+  }
   function zoomFocusDefault() {
     const sw = stage.clientWidth, sh = stage.clientHeight;
     if (currentBodyBBox && sw > 0 && sh > 0) {
@@ -1511,6 +1559,8 @@
     document.getElementById('penWidthSelect').value = String(PEN_WIDTH);
     syncPenTools(); // 5c: paint the color swatches for the restored color
     syncZoomUI(); // 6a: zoom select starts off, coach-only
+    loadPlaybackRate(); // slow-motion speed: restore the coach's choice
+    syncSpeedUI();
     renderTemplateChips();
     renderCustomTplUi();
     loadSessions();
@@ -2818,6 +2868,7 @@
     else recordBtn.innerText = t.btnRecordStart;
     syncPenButton(); // 5a: refresh pen label for the new language
     document.getElementById('penDurLabel').innerText = t.penDurLabel; // 5b
+    syncSpeedUI(); // slow-motion speed label follows the language
     syncPenTools(); // 5c: refresh undo/clear labels + width options for the new language
     syncZoomUI(); // 6a: refresh zoom label + off-option for the new language
     syncCoachSteps(); // guide bar: re-render step labels + hint in the new language
@@ -2990,6 +3041,7 @@
         video.muted = true;
         logRecEvent({ type: 'seek', videoTime: r2(video.currentTime) });
         logRecEvent({ type: video.paused ? 'pause' : 'play', videoTime: r2(video.currentTime) });
+        logRecEvent({ type: 'rate', videoTime: r2(video.currentTime), rate: playbackRate });
 
         mediaRecorder = new MediaRecorder(stream);
         audioChunks = [];
@@ -3650,6 +3702,7 @@
     replayFreezeUntil = -1;
     replayFreezeResults = null;
     previewZoom = null; applyLiveZoom(null); // 6a: replay starts unzoomed
+    video.playbackRate = 1; // timeline 'rate' events drive the speed from here
     hideNoteSubtitle();
     video.loop = false;
     video.muted = true;
@@ -3714,6 +3767,10 @@
         if (mag > 0) exportZoom = { mag, fx, fy, until: tA + ZOOM_SHOW_SECS };
         else exportZoom = null;
       }
+    } else if (ev.type === 'rate') {
+      // Slow-motion speed changes recorded live; same video element serves
+      // both preview and export, so one assignment covers both.
+      video.playbackRate = PLAYBACK_RATES.includes(ev.rate) ? ev.rate : 1;
     } else if (ev.type === 'freeze') {
       video.pause();
       video.currentTime = ev.videoTime;
@@ -3767,6 +3824,7 @@
     if (replayAudioEl) { try { replayAudioEl.pause(); } catch (e) {} replayAudioEl = null; }
     clearPreviewStrokes(); // 5b: drop any timeline strokes left on the overlay
     previewZoom = null; applyLiveZoom(null); // 6a: stop pulls back out of any punch-in
+    applyPlaybackRate(playbackRate); // live speed takes over again after replay
     if (!isExporting) {
       video.pause();
       video.muted = false;
@@ -3807,6 +3865,7 @@
     exportNoteEv = null; exportNoteUntil = -1;
     exportStrokes = []; // 5b: timeline strokes start empty for each export
     exportZoom = null; // 6a: export starts unzoomed
+    video.playbackRate = 1; // timeline 'rate' events drive the speed from here
     exportChunks = [];
     exportMime = mime;
     video.loop = false;
@@ -3932,6 +3991,7 @@
     exportNoteEv = null; exportNoteUntil = -1;
     exportStrokes = []; // 5b
     exportZoom = null; // 6a
+    applyPlaybackRate(playbackRate); // live speed takes over again after export
     video.style.display = 'block';
     video.muted = false;
     document.getElementById('freezeBanner').style.display = 'none';
