@@ -577,6 +577,7 @@
               <option value="1.5">1.5×</option>
             </select>
           </span>
+          <button id="btnSnapshot" onclick="saveFrameSnapshot()">📸 Save Frame</button>
           <button id="playFeedbackBtn" style="display:none;" onclick="playFeedback()">▶️ Play Audio</button>
         </div>
         <div class="control-group" id="grpFreeze">
@@ -971,6 +972,10 @@
       penTip: "在冻结帧上画圈画箭头，笔画随录制保存",
       zoomLabel: "🔍 特写",
       speedLabel: "🐢 速度",
+      btnSnapshot: "📸 保存截图",
+      frameSnapNeedVideo: "先上传一段视频，才能保存截图",
+      frameSnapSaved: "截图已保存",
+      frameSnapFailed: "截图保存失败，请重试",
       zoomOff: "关闭",
       zoomNeedPause: "请先暂停视频再设特写",
       zoomTapHint: "点画面选特写焦点",
@@ -1144,6 +1149,10 @@
       penTip: "Draw circles and arrows on the frozen frame; strokes are saved with the recording",
       zoomLabel: "🔍 Zoom",
       speedLabel: "🐢 Speed",
+      btnSnapshot: "📸 Save Frame",
+      frameSnapNeedVideo: "Upload a video first to save a frame",
+      frameSnapSaved: "Frame saved",
+      frameSnapFailed: "Could not save the frame — please try again",
       zoomOff: "Off",
       zoomNeedPause: "Pause the video before setting a zoom",
       zoomTapHint: "Tap the frame to set the zoom focus",
@@ -1243,6 +1252,38 @@
     if (!isReplaying && !isExporting) applyPlaybackRate(f);
     if (isRecording) logRecEvent({ type: 'rate', videoTime: r2(video.currentTime), rate: f });
     syncSpeedUI();
+  }
+  // Save-frame snapshot: composite the current video frame with whatever
+  // is on the overlay canvas (skeleton, angle labels, pen strokes) into a
+  // PNG download, so a coach can send one annotated frame to a student
+  // without exporting a whole video. Drawn at overlay-canvas resolution
+  // with the video placed in its letterbox box, so the skeleton stays
+  // exactly where it sits on screen. Full frame even when zoomed in.
+  function saveFrameSnapshot() {
+    const t = i18n[currentLang];
+    if (isDemoMode || !video.videoWidth || !canvas.width) { showNoteToast(t.frameSnapNeedVideo); return; }
+    try {
+      const out = document.createElement('canvas');
+      out.width = canvas.width; out.height = canvas.height;
+      const octx = out.getContext('2d');
+      const dpr = window.devicePixelRatio || 1;
+      octx.fillStyle = '#000';
+      octx.fillRect(0, 0, out.width, out.height);
+      const box = getMediaDisplayBox(video.videoWidth, video.videoHeight, stage.clientWidth, stage.clientHeight);
+      octx.drawImage(video, box.rx * dpr, box.ry * dpr, box.rw * dpr, box.rh * dpr);
+      octx.drawImage(canvas, 0, 0);
+      out.toBlob((blob) => {
+        if (!blob) { showNoteToast(t.frameSnapFailed); return; }
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = exportFileName('png').replace('FormBuddy-', 'FormBuddy-frame-');
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 4000);
+        showNoteToast(t.frameSnapSaved);
+      }, 'image/png');
+    } catch (e) { showNoteToast(t.frameSnapFailed); }
   }
   function zoomFocusDefault() {
     const sw = stage.clientWidth, sh = stage.clientHeight;
@@ -2862,6 +2903,7 @@
     document.getElementById('lblTimeFine').innerText = t.lblTimeFine;
     syncPlayButton();
     document.getElementById('btnCapture').innerText = t.btnCapture;
+    document.getElementById('btnSnapshot').innerText = t.btnSnapshot; // save-frame label follows the language
 
     const recordBtn = document.getElementById('coachRecordBtn');
     if (isRecording) recordBtn.innerText = t.btnRecordStop;
