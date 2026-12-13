@@ -578,6 +578,12 @@
             </select>
           </span>
           <button id="btnSnapshot" onclick="saveFrameSnapshot()">📸 Save Frame</button>
+          <span id="loopWrap" style="display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap;">
+            <button id="btnLoopA" onclick="setLoopPoint('A')">🔁 Set A</button>
+            <button id="btnLoopB" onclick="setLoopPoint('B')">Set B</button>
+            <button id="btnLoopClear" style="display:none;" onclick="clearLoop()">Clear loop</button>
+            <span id="loopStatus" style="font-size:0.85rem; font-weight:600; font-family:monospace;"></span>
+          </span>
           <button id="playFeedbackBtn" style="display:none;" onclick="playFeedback()">▶️ Play Audio</button>
         </div>
         <div class="control-group" id="grpFreeze">
@@ -976,6 +982,13 @@
       frameSnapNeedVideo: "先上传一段视频，才能保存截图",
       frameSnapSaved: "截图已保存",
       frameSnapFailed: "截图保存失败，请重试",
+      btnLoopA: "🔁 A点",
+      btnLoopB: "B点",
+      btnLoopClear: "清除循环",
+      loopNeedVideo: "先上传一段视频，才能设循环",
+      loopBadRange: "B 点要比 A 点晚至少 0.2 秒",
+      loopStartSet: "循环起点 A",
+      loopOn: "🔁 循环播放",
       zoomOff: "关闭",
       zoomNeedPause: "请先暂停视频再设特写",
       zoomTapHint: "点画面选特写焦点",
@@ -1153,6 +1166,13 @@
       frameSnapNeedVideo: "Upload a video first to save a frame",
       frameSnapSaved: "Frame saved",
       frameSnapFailed: "Could not save the frame — please try again",
+      btnLoopA: "🔁 Set A",
+      btnLoopB: "Set B",
+      btnLoopClear: "Clear loop",
+      loopNeedVideo: "Upload a video first to set a loop",
+      loopBadRange: "Point B must be at least 0.2s after point A",
+      loopStartSet: "Loop start A",
+      loopOn: "🔁 Looping",
       zoomOff: "Off",
       zoomNeedPause: "Pause the video before setting a zoom",
       zoomTapHint: "Tap the frame to set the zoom focus",
@@ -1284,6 +1304,56 @@
         showNoteToast(t.frameSnapSaved);
       }, 'image/png');
     } catch (e) { showNoteToast(t.frameSnapFailed); }
+  }
+  // ---- A-B loop playback: repeat one segment (e.g. a kick) hands-free,
+  // ideally combined with slow motion above. Review-only: the loop never
+  // fires while recording/replaying/exporting, where the timeline owns
+  // the playhead. Points are per-video and cleared on a new upload.
+  let loopA = null, loopB = null;
+  function syncLoopUI() {
+    const t = i18n[currentLang];
+    const a = document.getElementById('btnLoopA');
+    const b = document.getElementById('btnLoopB');
+    const c = document.getElementById('btnLoopClear');
+    const st = document.getElementById('loopStatus');
+    if (a) a.innerText = t.btnLoopA;
+    if (b) b.innerText = t.btnLoopB;
+    if (c) { c.innerText = t.btnLoopClear; c.style.display = (loopA !== null || loopB !== null) ? '' : 'none'; }
+    if (st) st.innerText = (loopA !== null && loopB !== null)
+      ? `🔁 ${formatTime(loopA)}–${formatTime(loopB)}`
+      : loopA !== null ? `🔁 A ${formatTime(loopA)}`
+      : loopB !== null ? `🔁 B ${formatTime(loopB)}` : '';
+  }
+  function setLoopPoint(which) {
+    const t = i18n[currentLang];
+    if (isDemoMode || !video.videoWidth) { showNoteToast(t.loopNeedVideo); return; }
+    const now = r2(video.currentTime);
+    if (which === 'A') {
+      loopA = now;
+      if (loopB !== null && loopB < loopA + 0.2) loopB = null; // stale B no longer after A
+    } else {
+      if (loopA !== null && now < loopA + 0.2) { showNoteToast(t.loopBadRange); return; }
+      loopB = now;
+    }
+    syncLoopUI();
+    if (loopA !== null && loopB !== null) {
+      showNoteToast(`${t.loopOn} ${formatTime(loopA)}–${formatTime(loopB)}`);
+      if (!isRecording && !isReplaying && !isExporting) {
+        video.currentTime = loopA;
+        video.play().catch(() => {});
+        requestAnimationFrame(processVideoFrame);
+      }
+    } else if (loopA !== null) {
+      showNoteToast(`${t.loopStartSet} ${formatTime(loopA)}`);
+    } else {
+      showNoteToast(`B ${formatTime(loopB)}`);
+    }
+  }
+  function clearLoop() { loopA = null; loopB = null; syncLoopUI(); }
+  function checkLoop() {
+    if (loopA === null || loopB === null || video.paused) return;
+    if (isRecording || isReplaying || isExporting) return; // timeline owns the playhead
+    if (video.currentTime >= loopB) video.currentTime = loopA;
   }
   function zoomFocusDefault() {
     const sw = stage.clientWidth, sh = stage.clientHeight;
@@ -2050,6 +2120,7 @@
 
   function processVideoFrame() {
     if (!isDemoMode && !video.paused && !video.ended && !isSeeking) {
+      checkLoop(); // A-B loop: jump back to A at B (rAF precision)
       updateSeekerUI();
       requestAnimationFrame(processVideoFrame);
     }
@@ -2132,8 +2203,11 @@
       renderSidebarCards();
       syncCoachSteps(); // guide bar: a real video completes step 1
       clearLiveZoom(); syncZoomUI(); // 6a: a new video starts unzoomed
+      clearLoop(); // A-B loop points belong to the previous video
     }
   }
+
+  video.addEventListener('timeupdate', checkLoop); // A-B loop backup if the rAF chain is not running
 
   video.addEventListener('loadedmetadata', () => {
     syncCanvasSize();
@@ -2904,6 +2978,7 @@
     syncPlayButton();
     document.getElementById('btnCapture').innerText = t.btnCapture;
     document.getElementById('btnSnapshot').innerText = t.btnSnapshot; // save-frame label follows the language
+    syncLoopUI(); // A-B loop labels/status follow the language
 
     const recordBtn = document.getElementById('coachRecordBtn');
     if (isRecording) recordBtn.innerText = t.btnRecordStop;
