@@ -558,9 +558,11 @@
     <div id="controls">
       <div class="seeker-box">
         <span style="font-size:0.8rem; color:var(--text-muted);" id="lblTimeFine">Seek: </span>
+        <button id="btnFrameBack" title="上一帧 / Previous frame" onclick="frameStep(-1)">◀ −1f</button>
         <button id="btnSeekBack" title="微调 −0.5 秒 / Fine step −0.5s" onclick="fineSeek(-0.5)">⏪ −0.5s</button>
         <input type="range" id="videoSeeker" min="0" value="0" step="0.01" oninput="onSeekInput(this.value)" onchange="onSeekChange(this.value)" />
         <button id="btnSeekFwd" title="微调 +0.5 秒 / Fine step +0.5s" onclick="fineSeek(0.5)">+0.5s ⏩</button>
+        <button id="btnFrameFwd" title="下一帧 / Next frame" onclick="frameStep(1)">+1f ▶</button>
         <span id="timeDisplay" style="font-size:0.85rem; font-family:monospace; color:var(--text-main);">00:00.0 / 00:00.0</span>
       </div>
 
@@ -989,6 +991,9 @@
       loopBadRange: "B 点要比 A 点晚至少 0.2 秒",
       loopStartSet: "循环起点 A",
       loopOn: "🔁 循环播放",
+      btnFrameBack: "◀ −1帧",
+      btnFrameFwd: "+1帧 ▶",
+      frameNeedVideo: "先上传一段视频，才能逐帧步进",
       zoomOff: "关闭",
       zoomNeedPause: "请先暂停视频再设特写",
       zoomTapHint: "点画面选特写焦点",
@@ -1173,6 +1178,9 @@
       loopBadRange: "Point B must be at least 0.2s after point A",
       loopStartSet: "Loop start A",
       loopOn: "🔁 Looping",
+      btnFrameBack: "◀ −1f",
+      btnFrameFwd: "+1f ▶",
+      frameNeedVideo: "Upload a video first to step frame by frame",
       zoomOff: "Off",
       zoomNeedPause: "Pause the video before setting a zoom",
       zoomTapHint: "Tap the frame to set the zoom focus",
@@ -2276,6 +2284,34 @@
     logRecEvent({ type: 'seek', videoTime: r2(next) });
   }
 
+  // Frame-by-frame step: +-0.5s is too coarse to land on the exact impact
+  // frame of a kick, so step one frame (1/30s, the common phone-video rate)
+  // at a time. Pauses first and clamps like fineSeek; the seek event keeps
+  // millisecond precision (r2 would round a frame step away) so a directed
+  // recording replays the same frame. The 'seeked' handler re-runs frame
+  // analysis for a paused Coach view, same as fineSeek.
+  const FRAME_STEP = 1 / 30;
+  function syncFrameStepUI() {
+    const t = i18n[currentLang];
+    const b = document.getElementById('btnFrameBack');
+    const f = document.getElementById('btnFrameFwd');
+    if (b) b.innerText = t.btnFrameBack;
+    if (f) f.innerText = t.btnFrameFwd;
+  }
+  function frameStep(dir) {
+    const t = i18n[currentLang];
+    if (dir !== 1 && dir !== -1) return;
+    if (isDemoMode || !video.videoWidth) { showNoteToast(t.frameNeedVideo); return; }
+    video.pause();
+    const dur = Number.isFinite(video.duration) ? video.duration : 0;
+    let next = (video.currentTime || 0) + dir * FRAME_STEP;
+    if (next < 0) next = 0;
+    if (dur > 0 && next > dur) next = dur;
+    video.currentTime = next;
+    updateSeekerUI();
+    logRecEvent({ type: 'seek', videoTime: Math.round(next * 1000) / 1000 });
+  }
+
   async function triggerFrameAnalysis() {
     if (isDemoMode || currentRole !== 'Coach') return;
     if (!pose) return; // model never loaded: pause/seek stays silent (no
@@ -2979,6 +3015,7 @@
     document.getElementById('btnCapture').innerText = t.btnCapture;
     document.getElementById('btnSnapshot').innerText = t.btnSnapshot; // save-frame label follows the language
     syncLoopUI(); // A-B loop labels/status follow the language
+    syncFrameStepUI(); // frame-step labels follow the language
 
     const recordBtn = document.getElementById('coachRecordBtn');
     if (isRecording) recordBtn.innerText = t.btnRecordStop;
