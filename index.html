@@ -640,7 +640,11 @@
     <div id="timeline-points" style="display:none;">
       <h4>
         <span id="lblTimelineHeader">📍 Captured Points</span>
-        <span id="pointCount" style="color:var(--text-muted);">0 points</span>
+        <span style="display:inline-flex; align-items:center; gap:6px;">
+          <button id="btnPrevPoint" title="上一个定格点 / Previous freeze point" onclick="navFreezePoint(-1)">⏮ Prev</button>
+          <button id="btnNextPoint" title="下一个定格点 / Next freeze point" onclick="navFreezePoint(1)">Next ⏭</button>
+          <span id="pointCount" style="color:var(--text-muted);">0 points</span>
+        </span>
       </h4>
       <div class="points-container" id="pointsContainer"></div>
     </div>
@@ -994,6 +998,9 @@
       btnFrameBack: "◀ −1帧",
       btnFrameFwd: "+1帧 ▶",
       frameNeedVideo: "先上传一段视频，才能逐帧步进",
+      btnPrevPoint: "⏮ 上一个",
+      btnNextPoint: "下一个 ⏭",
+      pointNavNone: "还没有定格点，先抓取一个再跳转",
       zoomOff: "关闭",
       zoomNeedPause: "请先暂停视频再设特写",
       zoomTapHint: "点画面选特写焦点",
@@ -1181,6 +1188,9 @@
       btnFrameBack: "◀ −1f",
       btnFrameFwd: "+1f ▶",
       frameNeedVideo: "Upload a video first to step frame by frame",
+      btnPrevPoint: "⏮ Prev",
+      btnNextPoint: "Next ⏭",
+      pointNavNone: "No freeze points yet — capture one first",
       zoomOff: "Off",
       zoomNeedPause: "Pause the video before setting a zoom",
       zoomTapHint: "Tap the frame to set the zoom focus",
@@ -2445,6 +2455,30 @@
     }
   }
 
+  // Prev/next freeze-point navigation: comparing several captured frames
+  // meant hunting for the right chip each time. Step through the points
+  // in time order (capture order may differ), wrapping around at both
+  // ends; reuses jumpToPoint so pen layer, zoom reset, stored-landmark
+  // redraw, and the recording seek event all behave exactly like a chip tap.
+  function syncPointNavUI() {
+    const t = i18n[currentLang];
+    const prev = document.getElementById('btnPrevPoint');
+    const next = document.getElementById('btnNextPoint');
+    if (prev) { prev.innerText = t.btnPrevPoint; prev.disabled = freezePoints.length < 2; }
+    if (next) { next.innerText = t.btnNextPoint; next.disabled = freezePoints.length < 2; }
+  }
+  function navFreezePoint(dir) {
+    if (dir !== 1 && dir !== -1) return;
+    if (freezePoints.length === 0) { showNoteToast(i18n[currentLang].pointNavNone); return; }
+    const times = freezePoints.map(p => p.time).sort((a, b) => a - b);
+    const now = video.currentTime || 0;
+    let target;
+    if (dir === 1) target = times.find(tm => tm > now + 0.05);
+    else target = times.slice().reverse().find(tm => tm < now - 0.05);
+    if (target === undefined) target = dir === 1 ? times[0] : times[times.length - 1];
+    jumpToPoint(target);
+  }
+
   // Stale-status fix (2026-11-03): freezing sets the status badge to
   // "saved", but deleting the points left that text on screen with no
   // points left. When the list becomes empty, fall back to the neutral
@@ -2500,6 +2534,7 @@
     if (freezePoints.length === 0) clearingAllPoints = false;
     const unit = freezePoints.length > 1 ? t.unitPoints : t.unitPoint;
     document.getElementById('pointCount').innerText = `${freezePoints.length} ${unit}`;
+    syncPointNavUI(); // prev/next labels + disabled state follow the point count
 
     if (freezePoints.length === 0) {
       container.innerHTML = `<span style="font-size:0.8rem; color:var(--text-muted);">${t.emptyPoints}</span>`;
@@ -3016,6 +3051,7 @@
     document.getElementById('btnSnapshot').innerText = t.btnSnapshot; // save-frame label follows the language
     syncLoopUI(); // A-B loop labels/status follow the language
     syncFrameStepUI(); // frame-step labels follow the language
+    syncPointNavUI(); // prev/next freeze-point labels follow the language
 
     const recordBtn = document.getElementById('coachRecordBtn');
     if (isRecording) recordBtn.innerText = t.btnRecordStop;
