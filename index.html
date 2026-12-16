@@ -332,6 +332,18 @@
     box-shadow:0 2px 12px rgba(0,0,0,0.45); white-space:pre-wrap;
   }
   body.light-theme #noteSubtitle { background:rgba(255,255,255,0.92); color:#111; border-color:rgba(0,0,0,0.25); }
+  /* ---- Reference grid: center line + rule-of-thirds over the video box
+     (background sized/positioned to the letterbox box in syncGridUI), so a
+     coach can judge stance alignment / weight shift against fixed lines.
+     Full-stage element so the zoom punch-in transform matches video+canvas. */
+  #gridOverlay {
+    position:absolute; inset:0; z-index:3; display:none; pointer-events:none;
+    background-repeat:no-repeat;
+    background-image:
+      linear-gradient(to right, transparent calc(50% - 1px), rgba(255,221,51,0.85) calc(50% - 1px), rgba(255,221,51,0.85) calc(50% + 1px), transparent calc(50% + 1px)),
+      linear-gradient(to right, transparent calc(33.333% - 0.5px), rgba(255,255,255,0.45) calc(33.333% - 0.5px), rgba(255,255,255,0.45) calc(33.333% + 0.5px), transparent calc(33.333% + 0.5px), transparent calc(66.666% - 0.5px), rgba(255,255,255,0.45) calc(66.666% - 0.5px), rgba(255,255,255,0.45) calc(66.666% + 0.5px), transparent calc(66.666% + 0.5px)),
+      linear-gradient(to bottom, transparent calc(33.333% - 0.5px), rgba(255,255,255,0.45) calc(33.333% - 0.5px), rgba(255,255,255,0.45) calc(33.333% + 0.5px), transparent calc(33.333% + 0.5px), transparent calc(66.666% - 0.5px), rgba(255,255,255,0.45) calc(66.666% - 0.5px), rgba(255,255,255,0.45) calc(66.666% + 0.5px), transparent calc(66.666% + 0.5px));
+  }
   #directOverlay {
     position: fixed; left:50%; transform:translateX(-50%); bottom:14px; z-index:50;
     background: rgba(10,10,10,0.92); color:#fff; border:1px solid #00ff87; border-radius:24px;
@@ -536,6 +548,7 @@
     <div class="video-wrapper" id="stage">
       <video id="videoPlayer" crossorigin="anonymous" loop playsinline webkit-playsinline style="display:none;"></video>
       <canvas id="overlayCanvas"></canvas>
+      <div id="gridOverlay"></div>
       <div id="noteSubtitle"></div>
     </div>
 
@@ -580,6 +593,7 @@
             </select>
           </span>
           <button id="btnSnapshot" onclick="saveFrameSnapshot()">📸 Save Frame</button>
+          <button id="btnGrid" title="参考网格：中线+三分线 / Reference grid: center + thirds" aria-pressed="false" onclick="toggleGrid()">▦ Grid</button>
           <span id="loopWrap" style="display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap;">
             <button id="btnLoopA" onclick="setLoopPoint('A')">🔁 Set A</button>
             <button id="btnLoopB" onclick="setLoopPoint('B')">Set B</button>
@@ -1001,6 +1015,10 @@
       btnPrevPoint: "⏮ 上一个",
       btnNextPoint: "下一个 ⏭",
       pointNavNone: "还没有定格点，先抓取一个再跳转",
+      btnGrid: "▦ 网格",
+      btnGridOn: "▦ 网格（开）",
+      gridNeedVideo: "先上传一段视频，才能打开参考网格",
+      gridOnToast: "参考网格已开：黄线是画面中线，看重心和站姿对齐",
       zoomOff: "关闭",
       zoomNeedPause: "请先暂停视频再设特写",
       zoomTapHint: "点画面选特写焦点",
@@ -1191,6 +1209,10 @@
       btnPrevPoint: "⏮ Prev",
       btnNextPoint: "Next ⏭",
       pointNavNone: "No freeze points yet — capture one first",
+      btnGrid: "▦ Grid",
+      btnGridOn: "▦ Grid (On)",
+      gridNeedVideo: "Upload a video first to turn on the reference grid",
+      gridOnToast: "Grid on: the yellow line is frame center — check alignment and weight shift",
       zoomOff: "Off",
       zoomNeedPause: "Pause the video before setting a zoom",
       zoomTapHint: "Tap the frame to set the zoom focus",
@@ -1213,6 +1235,7 @@
 
   const video = document.getElementById('videoPlayer');
   const canvas = document.getElementById('overlayCanvas');
+  const gridOverlay = document.getElementById('gridOverlay');
   const stage = document.getElementById('stage');
   const seeker = document.getElementById('videoSeeker');
   const timeDisplay = document.getElementById('timeDisplay');
@@ -1291,6 +1314,54 @@
     if (isRecording) logRecEvent({ type: 'rate', videoTime: r2(video.currentTime), rate: f });
     syncSpeedUI();
   }
+  // ---- Reference grid: center line + rule-of-thirds over the video's
+  // letterbox box, for judging stance alignment and weight shift against
+  // fixed lines while reviewing/freezing. Review overlay only — never
+  // burned into exported video; save-frame snapshots do include it, since
+  // that PNG is what the coach sends the student. Choice persists.
+  const GRID_KEY = 'formbuddy_grid_v1';
+  let gridOn = false;
+  function loadGridPref() {
+    try { gridOn = localStorage.getItem(GRID_KEY) === '1'; } catch (e) { gridOn = false; }
+  }
+  function syncGridUI() {
+    const t = i18n[currentLang];
+    const btn = document.getElementById('btnGrid');
+    if (btn) { btn.innerText = gridOn ? t.btnGridOn : t.btnGrid; btn.setAttribute('aria-pressed', gridOn ? 'true' : 'false'); }
+    if (!gridOn || isDemoMode || !video.videoWidth) { gridOverlay.style.display = 'none'; return; }
+    const box = getMediaDisplayBox(video.videoWidth, video.videoHeight, stage.clientWidth, stage.clientHeight);
+    gridOverlay.style.backgroundSize = `${box.rw}px ${box.rh}px`;
+    gridOverlay.style.backgroundPosition = `${box.rx}px ${box.ry}px`;
+    gridOverlay.style.display = 'block';
+  }
+  function toggleGrid() {
+    const t = i18n[currentLang];
+    if (!gridOn && (isDemoMode || !video.videoWidth)) { showNoteToast(t.gridNeedVideo); return; }
+    gridOn = !gridOn;
+    try { localStorage.setItem(GRID_KEY, gridOn ? '1' : '0'); } catch (e) {}
+    syncGridUI();
+    if (gridOn) showNoteToast(t.gridOnToast);
+  }
+  // Same lines as #gridOverlay, drawn into the save-frame PNG (box in CSS
+  // px, scaled by dpr to match the snapshot canvas).
+  function drawGridOnCanvas(octx, box, dpr) {
+    const x0 = box.rx * dpr, y0 = box.ry * dpr, w = box.rw * dpr, h = box.rh * dpr;
+    octx.save();
+    octx.lineWidth = Math.max(1, dpr);
+    octx.strokeStyle = 'rgba(255,255,255,0.45)';
+    octx.beginPath();
+    [1 / 3, 2 / 3].forEach(f => {
+      octx.moveTo(x0 + w * f, y0); octx.lineTo(x0 + w * f, y0 + h);
+      octx.moveTo(x0, y0 + h * f); octx.lineTo(x0 + w, y0 + h * f);
+    });
+    octx.stroke();
+    octx.lineWidth = Math.max(2, 2 * dpr);
+    octx.strokeStyle = 'rgba(255,221,51,0.85)';
+    octx.beginPath();
+    octx.moveTo(x0 + w / 2, y0); octx.lineTo(x0 + w / 2, y0 + h);
+    octx.stroke();
+    octx.restore();
+  }
   // Save-frame snapshot: composite the current video frame with whatever
   // is on the overlay canvas (skeleton, angle labels, pen strokes) into a
   // PNG download, so a coach can send one annotated frame to a student
@@ -1310,6 +1381,7 @@
       const box = getMediaDisplayBox(video.videoWidth, video.videoHeight, stage.clientWidth, stage.clientHeight);
       octx.drawImage(video, box.rx * dpr, box.ry * dpr, box.rw * dpr, box.rh * dpr);
       octx.drawImage(canvas, 0, 0);
+      if (gridOn) drawGridOnCanvas(octx, box, dpr); // snapshot matches what the coach sees
       out.toBlob((blob) => {
         if (!blob) { showNoteToast(t.frameSnapFailed); return; }
         const url = URL.createObjectURL(blob);
@@ -1382,16 +1454,17 @@
     }
     return [0.5, 0.5];
   }
-  // Apply (or clear) the live punch-in: identical transform on video + canvas.
+  // Apply (or clear) the live punch-in: identical transform on video +
+  // canvas + reference grid, so all three stay registered.
   function applyLiveZoom(z) {
     if (!z || !z.mag) {
-      video.style.transform = ''; canvas.style.transform = '';
-      video.style.transformOrigin = ''; canvas.style.transformOrigin = '';
+      video.style.transform = ''; canvas.style.transform = ''; gridOverlay.style.transform = '';
+      video.style.transformOrigin = ''; canvas.style.transformOrigin = ''; gridOverlay.style.transformOrigin = '';
       return;
     }
     const origin = `${z.fx * 100}% ${z.fy * 100}%`;
-    video.style.transformOrigin = origin; canvas.style.transformOrigin = origin;
-    video.style.transform = `scale(${z.mag})`; canvas.style.transform = `scale(${z.mag})`;
+    video.style.transformOrigin = origin; canvas.style.transformOrigin = origin; gridOverlay.style.transformOrigin = origin;
+    video.style.transform = `scale(${z.mag})`; canvas.style.transform = `scale(${z.mag})`; gridOverlay.style.transform = `scale(${z.mag})`;
   }
   function clearLiveZoom() {
     zoomMag = 0; zoomFocus = [0.5, 0.5];
@@ -1664,6 +1737,7 @@
     canvas.style.height = rect.height + 'px';
 
     ctx.scale(dpr, dpr);
+    syncGridUI(); // reference grid follows the letterbox box on resize / new video
     redrawCurrentFrame();
   }
 
@@ -1690,6 +1764,8 @@
     syncZoomUI(); // 6a: zoom select starts off, coach-only
     loadPlaybackRate(); // slow-motion speed: restore the coach's choice
     syncSpeedUI();
+    loadGridPref(); // reference grid: restore the coach's choice
+    syncGridUI();
     renderTemplateChips();
     renderCustomTplUi();
     loadSessions();
@@ -3052,6 +3128,7 @@
     syncLoopUI(); // A-B loop labels/status follow the language
     syncFrameStepUI(); // frame-step labels follow the language
     syncPointNavUI(); // prev/next freeze-point labels follow the language
+    syncGridUI(); // reference-grid label follows the language
 
     const recordBtn = document.getElementById('coachRecordBtn');
     if (isRecording) recordBtn.innerText = t.btnRecordStop;
