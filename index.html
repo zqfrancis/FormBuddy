@@ -190,6 +190,10 @@
   .seeker-box input[type="range"] { flex: 1; height: 24px; cursor: pointer; accent-color: #00ff87; }
   /* Fine-seek step buttons: numeric labels are language-neutral, never shrink away */
   .seeker-box button { flex-shrink: 0; white-space: nowrap; }
+  /* Keyboard-shortcut hint: desktop coaches scrub/freeze far faster from the
+     keyboard; hidden on touch-only devices where it can never be used. */
+  #kbdHint { width: 100%; text-align: center; font-size: 0.78rem; color: var(--text-muted); }
+  @media (hover: none) { #kbdHint { display: none; } }
 
   #timeline-points {
     width: 100%; max-width: 1000px; margin-top: 12px;
@@ -649,6 +653,7 @@
           </span>
         </div>
       </div>
+      <div id="kbdHint"></div>
     </div>
 
     <div id="timeline-points" style="display:none;">
@@ -1019,6 +1024,7 @@
       btnGridOn: "▦ 网格（开）",
       gridNeedVideo: "先上传一段视频，才能打开参考网格",
       gridOnToast: "参考网格已开：黄线是画面中线，看重心和站姿对齐",
+      kbdHint: "⌨️ 快捷键：空格 播放/暂停 · ←/→ ±0.5秒 · ,/. 逐帧 · F 定格 · G 网格 · [ ] 上/下一个定格点",
       zoomOff: "关闭",
       zoomNeedPause: "请先暂停视频再设特写",
       zoomTapHint: "点画面选特写焦点",
@@ -1213,6 +1219,7 @@
       btnGridOn: "▦ Grid (On)",
       gridNeedVideo: "Upload a video first to turn on the reference grid",
       gridOnToast: "Grid on: the yellow line is frame center — check alignment and weight shift",
+      kbdHint: "⌨️ Shortcuts: Space play/pause · ←/→ ±0.5s · ,/. frame step · F freeze · G grid · [ ] prev/next freeze point",
       zoomOff: "Off",
       zoomNeedPause: "Pause the video before setting a zoom",
       zoomTapHint: "Tap the frame to set the zoom focus",
@@ -2555,6 +2562,37 @@
     jumpToPoint(target);
   }
 
+  // Keyboard shortcuts (desktop review): every key reuses the same handler
+  // as its on-screen button, so recording events, toasts, and clamps match
+  // exactly. Typing in a form field, modifier combos, and key auto-repeat
+  // (except scrub keys) never trigger them; Space/F stay silent with no real
+  // video instead of raising the demo alert.
+  function syncKbdHintUI() {
+    const el = document.getElementById('kbdHint');
+    if (el) el.innerText = i18n[currentLang].kbdHint;
+  }
+  function handleShortcutKey(e) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const tgt = e.target;
+    if (tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.tagName === 'SELECT' || tgt.isContentEditable)) return;
+    const key = e.key;
+    const scrub = key === 'ArrowLeft' || key === 'ArrowRight' || key === ',' || key === '.';
+    if (e.repeat && !scrub) return;
+    if (key === ' ') {
+      if (isDemoMode || !video.videoWidth) return;
+      e.preventDefault(); togglePlay();
+    } else if (key === 'ArrowLeft') { e.preventDefault(); fineSeek(-0.5); }
+    else if (key === 'ArrowRight') { e.preventDefault(); fineSeek(0.5); }
+    else if (key === ',') frameStep(-1);
+    else if (key === '.') frameStep(1);
+    else if (key === 'f' || key === 'F') {
+      if (currentRole === 'Coach' && !isDemoMode && video.videoWidth) freezeAndAnalyze();
+    } else if (key === 'g' || key === 'G') toggleGrid();
+    else if (key === '[') navFreezePoint(-1);
+    else if (key === ']') navFreezePoint(1);
+  }
+  document.addEventListener('keydown', handleShortcutKey);
+
   // Stale-status fix (2026-11-03): freezing sets the status badge to
   // "saved", but deleting the points left that text on screen with no
   // points left. When the list becomes empty, fall back to the neutral
@@ -3129,6 +3167,7 @@
     syncFrameStepUI(); // frame-step labels follow the language
     syncPointNavUI(); // prev/next freeze-point labels follow the language
     syncGridUI(); // reference-grid label follows the language
+    syncKbdHintUI(); // keyboard-shortcut hint follows the language
 
     const recordBtn = document.getElementById('coachRecordBtn');
     if (isRecording) recordBtn.innerText = t.btnRecordStop;
