@@ -194,6 +194,17 @@
      keyboard; hidden on touch-only devices where it can never be used. */
   #kbdHint { width: 100%; text-align: center; font-size: 0.78rem; color: var(--text-muted); }
   @media (hover: none) { #kbdHint { display: none; } }
+  /* Fullscreen review: the whole player column (stage + controls) goes
+     fullscreen, not just the video, so seek/freeze/grid stay usable and
+     the skeleton overlay stays in register. Stage takes the height the
+     controls leave; the column scrolls if the timeline points overflow. */
+  #player-container:fullscreen, #player-container:-webkit-full-screen {
+    overflow-y: auto; padding: 10px; background: var(--bg-player) !important;
+  }
+  #player-container:fullscreen .video-wrapper,
+  #player-container:-webkit-full-screen .video-wrapper {
+    height: calc(100dvh - 220px); min-height: 240px; max-width: none;
+  }
 
   #timeline-points {
     width: 100%; max-width: 1000px; margin-top: 12px;
@@ -598,6 +609,7 @@
           </span>
           <button id="btnSnapshot" onclick="saveFrameSnapshot()">📸 Save Frame</button>
           <button id="btnGrid" title="参考网格：中线+三分线 / Reference grid: center + thirds" aria-pressed="false" onclick="toggleGrid()">▦ Grid</button>
+          <button id="btnFullscreen" title="全屏复查（画面+控制）/ Fullscreen review (stage + controls)" aria-pressed="false" onclick="toggleFullscreen()">⛶ Fullscreen</button>
           <span id="loopWrap" style="display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap;">
             <button id="btnLoopA" onclick="setLoopPoint('A')">🔁 Set A</button>
             <button id="btnLoopB" onclick="setLoopPoint('B')">Set B</button>
@@ -1024,6 +1036,9 @@
       btnGridOn: "▦ 网格（开）",
       gridNeedVideo: "先上传一段视频，才能打开参考网格",
       gridOnToast: "参考网格已开：黄线是画面中线，看重心和站姿对齐",
+      btnFullscreen: "⛶ 全屏",
+      btnExitFullscreen: "⛶ 退出全屏",
+      fullscreenUnsupported: "此浏览器不支持全屏，先上传视频再试",
       kbdHint: "⌨️ 快捷键：空格 播放/暂停 · ←/→ ±0.5秒 · ,/. 逐帧 · F 定格 · G 网格 · [ ] 上/下一个定格点",
       zoomOff: "关闭",
       zoomNeedPause: "请先暂停视频再设特写",
@@ -1219,6 +1234,9 @@
       btnGridOn: "▦ Grid (On)",
       gridNeedVideo: "Upload a video first to turn on the reference grid",
       gridOnToast: "Grid on: the yellow line is frame center — check alignment and weight shift",
+      btnFullscreen: "⛶ Fullscreen",
+      btnExitFullscreen: "⛶ Exit Fullscreen",
+      fullscreenUnsupported: "Fullscreen is not supported in this browser — upload a video and try again",
       kbdHint: "⌨️ Shortcuts: Space play/pause · ←/→ ±0.5s · ,/. frame step · F freeze · G grid · [ ] prev/next freeze point",
       zoomOff: "Off",
       zoomNeedPause: "Pause the video before setting a zoom",
@@ -1349,6 +1367,45 @@
     syncGridUI();
     if (gridOn) showNoteToast(t.gridOnToast);
   }
+  // ---- Fullscreen review: fullscreen the player column (stage + seek /
+  // freeze / grid controls), not the bare video, so the skeleton overlay
+  // and every review control stay usable; the stage ResizeObserver
+  // re-syncs canvas + grid at the new size. iPhone Safari has no element
+  // fullscreen, so fall back to the video's native fullscreen there
+  // (picture only, no overlay); with neither, say so bilingually.
+  function isFullscreenActive() {
+    return !!(document.fullscreenElement || document.webkitFullscreenElement);
+  }
+  function syncFullscreenUI() {
+    const t = i18n[currentLang];
+    const btn = document.getElementById('btnFullscreen');
+    if (!btn) return;
+    const on = isFullscreenActive();
+    btn.innerText = on ? t.btnExitFullscreen : t.btnFullscreen;
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+  function toggleFullscreen() {
+    const t = i18n[currentLang];
+    if (isFullscreenActive()) {
+      const exit = document.exitFullscreen || document.webkitExitFullscreen;
+      if (exit) { const r = exit.call(document); if (r && r.catch) r.catch(() => {}); }
+      return;
+    }
+    const box = document.getElementById('player-container');
+    const req = box && (box.requestFullscreen || box.webkitRequestFullscreen);
+    if (req) {
+      const r = req.call(box);
+      if (r && r.catch) r.catch(() => showNoteToast(t.fullscreenUnsupported));
+      return;
+    }
+    if (!isDemoMode && video.videoWidth && video.webkitEnterFullscreen) {
+      video.webkitEnterFullscreen();
+      return;
+    }
+    showNoteToast(t.fullscreenUnsupported);
+  }
+  document.addEventListener('fullscreenchange', syncFullscreenUI);
+  document.addEventListener('webkitfullscreenchange', syncFullscreenUI);
   // Same lines as #gridOverlay, drawn into the save-frame PNG (box in CSS
   // px, scaled by dpr to match the snapshot canvas).
   function drawGridOnCanvas(octx, box, dpr) {
@@ -3167,6 +3224,7 @@
     syncFrameStepUI(); // frame-step labels follow the language
     syncPointNavUI(); // prev/next freeze-point labels follow the language
     syncGridUI(); // reference-grid label follows the language
+    syncFullscreenUI(); // fullscreen label follows the language
     syncKbdHintUI(); // keyboard-shortcut hint follows the language
 
     const recordBtn = document.getElementById('coachRecordBtn');
