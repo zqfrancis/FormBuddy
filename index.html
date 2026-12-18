@@ -1038,7 +1038,8 @@
       gridOnToast: "参考网格已开：黄线是画面中线，看重心和站姿对齐",
       btnFullscreen: "⛶ 全屏",
       btnExitFullscreen: "⛶ 退出全屏",
-      fullscreenUnsupported: "此浏览器不支持全屏，先上传视频再试",
+      fullscreenUnsupported: "此浏览器不支持全屏",
+      fullscreenNeedVideo: "先上传一段视频，才能全屏",
       kbdHint: "⌨️ 快捷键：空格 播放/暂停 · ←/→ ±0.5秒 · ,/. 逐帧 · F 定格 · G 网格 · [ ] 上/下一个定格点",
       zoomOff: "关闭",
       zoomNeedPause: "请先暂停视频再设特写",
@@ -1236,7 +1237,8 @@
       gridOnToast: "Grid on: the yellow line is frame center — check alignment and weight shift",
       btnFullscreen: "⛶ Fullscreen",
       btnExitFullscreen: "⛶ Exit Fullscreen",
-      fullscreenUnsupported: "Fullscreen is not supported in this browser — upload a video and try again",
+      fullscreenUnsupported: "Fullscreen is not supported in this browser",
+      fullscreenNeedVideo: "Upload a video first to go fullscreen",
       kbdHint: "⌨️ Shortcuts: Space play/pause · ←/→ ±0.5s · ,/. frame step · F freeze · G grid · [ ] prev/next freeze point",
       zoomOff: "Off",
       zoomNeedPause: "Pause the video before setting a zoom",
@@ -1402,7 +1404,7 @@
       video.webkitEnterFullscreen();
       return;
     }
-    showNoteToast(t.fullscreenUnsupported);
+    showNoteToast((isDemoMode || !video.videoWidth) ? t.fullscreenNeedVideo : t.fullscreenUnsupported);
   }
   document.addEventListener('fullscreenchange', syncFullscreenUI);
   document.addEventListener('webkitfullscreenchange', syncFullscreenUI);
