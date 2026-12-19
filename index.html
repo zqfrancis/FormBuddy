@@ -674,6 +674,7 @@
         <span style="display:inline-flex; align-items:center; gap:6px;">
           <button id="btnPrevPoint" title="上一个定格点 / Previous freeze point" onclick="navFreezePoint(-1)">⏮ Prev</button>
           <button id="btnNextPoint" title="下一个定格点 / Next freeze point" onclick="navFreezePoint(1)">Next ⏭</button>
+          <button id="btnPointPause" title="播放到定格点自动暂停 / Pause playback at each freeze point" aria-pressed="false" onclick="togglePointPause()">⏸️ Pause at points</button>
           <span id="pointCount" style="color:var(--text-muted);">0 points</span>
         </span>
       </h4>
@@ -1038,6 +1039,10 @@
       gridOnToast: "参考网格已开：黄线是画面中线，看重心和站姿对齐",
       btnFullscreen: "⛶ 全屏",
       btnExitFullscreen: "⛶ 退出全屏",
+      btnPointPause: "⏸️ 定格点暂停",
+      btnPointPauseOn: "⏸️ 定格点暂停（开）",
+      pointPauseOnToast: "已开：播放到每个定格点会自动停下，再按播放继续",
+      pointPauseHit: "⏸️ 已停在定格点 ",
       fullscreenUnsupported: "此浏览器不支持全屏",
       fullscreenNeedVideo: "先上传一段视频，才能全屏",
       kbdHint: "⌨️ 快捷键：空格 播放/暂停 · ←/→ ±0.5秒 · ,/. 逐帧 · F 定格 · G 网格 · [ ] 上/下一个定格点",
@@ -1237,6 +1242,10 @@
       gridOnToast: "Grid on: the yellow line is frame center — check alignment and weight shift",
       btnFullscreen: "⛶ Fullscreen",
       btnExitFullscreen: "⛶ Exit Fullscreen",
+      btnPointPause: "⏸️ Pause at points",
+      btnPointPauseOn: "⏸️ Pause at points (On)",
+      pointPauseOnToast: "On: playback will stop at each freeze point — press play to continue",
+      pointPauseHit: "⏸️ Paused at freeze point ",
       fullscreenUnsupported: "Fullscreen is not supported in this browser",
       fullscreenNeedVideo: "Upload a video first to go fullscreen",
       kbdHint: "⌨️ Shortcuts: Space play/pause · ←/→ ±0.5s · ,/. frame step · F freeze · G grid · [ ] prev/next freeze point",
@@ -1510,6 +1519,51 @@
     if (loopA === null || loopB === null || video.paused) return;
     if (isRecording || isReplaying || isExporting) return; // timeline owns the playhead
     if (video.currentTime >= loopB) video.currentTime = loopA;
+  }
+  // ---- Pause at freeze points: reviewing a clip with several captured
+  // points meant watching the clock and tapping pause by hand. With this
+  // on, playback stops itself on each freeze point (snapped exactly to
+  // it, stored skeleton redrawn); pressing play continues to the next.
+  // Crossing is detected against the previous tick, so resuming from a
+  // point never re-triggers that same point. Review-only, like the A-B
+  // loop: never fires while recording/replaying/exporting. Choice persists.
+  const POINT_PAUSE_KEY = 'formbuddy_point_pause_v1';
+  let pointPauseOn = false;
+  let pointPauseLastT = null; // playhead at the previous tick
+  function loadPointPausePref() {
+    try { pointPauseOn = localStorage.getItem(POINT_PAUSE_KEY) === '1'; } catch (e) { pointPauseOn = false; }
+  }
+  function syncPointPauseUI() {
+    const t = i18n[currentLang];
+    const btn = document.getElementById('btnPointPause');
+    if (btn) { btn.innerText = pointPauseOn ? t.btnPointPauseOn : t.btnPointPause; btn.setAttribute('aria-pressed', pointPauseOn ? 'true' : 'false'); }
+  }
+  function togglePointPause() {
+    pointPauseOn = !pointPauseOn;
+    pointPauseLastT = null; // start crossing detection from wherever we are now
+    try { localStorage.setItem(POINT_PAUSE_KEY, pointPauseOn ? '1' : '0'); } catch (e) {}
+    syncPointPauseUI();
+    if (pointPauseOn) showNoteToast(i18n[currentLang].pointPauseOnToast);
+  }
+  function checkPointPause() {
+    const now = video.currentTime;
+    const prev = pointPauseLastT;
+    pointPauseLastT = now; // tracker follows the playhead even while off/paused
+    if (!pointPauseOn || isDemoMode || video.paused || video.ended) return;
+    if (isRecording || isReplaying || isExporting) return; // timeline owns the playhead
+    if (prev === null || now <= prev || now - prev > 1.5) return; // resume / wrap / seek jump
+    const hit = freezePoints
+      .filter(p => prev < p.time && p.time <= now)
+      .sort((a, b) => a.time - b.time)[0];
+    if (!hit) return;
+    video.pause();
+    video.currentTime = hit.time; // snap exactly onto the captured frame
+    pointPauseLastT = hit.time;
+    document.getElementById('freezeTime').innerText = formatTime(hit.time);
+    document.getElementById('freezeBanner').style.display = 'block';
+    updateSeekerUI();
+    if (currentRole === 'Coach') analyzePausedFrame(); // redraw the stored skeleton/angles
+    showNoteToast(i18n[currentLang].pointPauseHit + formatTime(hit.time));
   }
   function zoomFocusDefault() {
     const sw = stage.clientWidth, sh = stage.clientHeight;
@@ -1832,6 +1886,8 @@
     syncSpeedUI();
     loadGridPref(); // reference grid: restore the coach's choice
     syncGridUI();
+    loadPointPausePref(); // pause-at-freeze-points: restore the coach's choice
+    syncPointPauseUI();
     renderTemplateChips();
     renderCustomTplUi();
     loadSessions();
@@ -2280,6 +2336,7 @@
 
   function processVideoFrame() {
     if (!isDemoMode && !video.paused && !video.ended && !isSeeking) {
+      checkPointPause(); // stop on freeze points first, so a point at B wins over the loop
       checkLoop(); // A-B loop: jump back to A at B (rAF precision)
       updateSeekerUI();
       requestAnimationFrame(processVideoFrame);
@@ -2364,10 +2421,12 @@
       syncCoachSteps(); // guide bar: a real video completes step 1
       clearLiveZoom(); syncZoomUI(); // 6a: a new video starts unzoomed
       clearLoop(); // A-B loop points belong to the previous video
+      pointPauseLastT = null; // freeze-point crossing detection restarts on the new video
     }
   }
 
   video.addEventListener('timeupdate', checkLoop); // A-B loop backup if the rAF chain is not running
+  video.addEventListener('timeupdate', checkPointPause); // freeze-point pause backup, same reason
 
   video.addEventListener('loadedmetadata', () => {
     syncCanvasSize();
@@ -3227,6 +3286,7 @@
     syncPointNavUI(); // prev/next freeze-point labels follow the language
     syncGridUI(); // reference-grid label follows the language
     syncFullscreenUI(); // fullscreen label follows the language
+    syncPointPauseUI(); // pause-at-points label follows the language
     syncKbdHintUI(); // keyboard-shortcut hint follows the language
 
     const recordBtn = document.getElementById('coachRecordBtn');
