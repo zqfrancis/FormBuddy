@@ -609,6 +609,7 @@
           </span>
           <button id="btnSnapshot" onclick="saveFrameSnapshot()">📸 Save Frame</button>
           <button id="btnGrid" title="参考网格：中线+三分线 / Reference grid: center + thirds" aria-pressed="false" onclick="toggleGrid()">▦ Grid</button>
+          <button id="btnMirror" title="镜像翻转：像照镜子一样左右互换 / Mirror flip: left-right swapped, like a mirror" aria-pressed="false" onclick="toggleMirror()">🪞 Mirror</button>
           <button id="btnFullscreen" title="全屏复查（画面+控制）/ Fullscreen review (stage + controls)" aria-pressed="false" onclick="toggleFullscreen()">⛶ Fullscreen</button>
           <span id="loopWrap" style="display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap;">
             <button id="btnLoopA" onclick="setLoopPoint('A')">🔁 Set A</button>
@@ -1037,6 +1038,10 @@
       btnGridOn: "▦ 网格（开）",
       gridNeedVideo: "先上传一段视频，才能打开参考网格",
       gridOnToast: "参考网格已开：黄线是画面中线，看重心和站姿对齐",
+      btnMirror: "🪞 镜像",
+      btnMirrorOn: "🪞 镜像（开）",
+      mirrorNeedVideo: "先上传一段视频，才能打开镜像",
+      mirrorOnToast: "镜像已开：左右互换，像对着镜子练；骨骼/角度/画笔同步翻转，导出视频不翻转",
       btnFullscreen: "⛶ 全屏",
       btnExitFullscreen: "⛶ 退出全屏",
       btnPointPause: "⏸️ 定格点暂停",
@@ -1045,7 +1050,7 @@
       pointPauseHit: "⏸️ 已停在定格点 ",
       fullscreenUnsupported: "此浏览器不支持全屏",
       fullscreenNeedVideo: "先上传一段视频，才能全屏",
-      kbdHint: "⌨️ 快捷键：空格 播放/暂停 · ←/→ ±0.5秒 · ,/. 逐帧 · F 定格 · G 网格 · [ ] 上/下一个定格点",
+      kbdHint: "⌨️ 快捷键：空格 播放/暂停 · ←/→ ±0.5秒 · ,/. 逐帧 · F 定格 · G 网格 · M 镜像 · [ ] 上/下一个定格点",
       zoomOff: "关闭",
       zoomNeedPause: "请先暂停视频再设特写",
       zoomTapHint: "点画面选特写焦点",
@@ -1240,6 +1245,10 @@
       btnGridOn: "▦ Grid (On)",
       gridNeedVideo: "Upload a video first to turn on the reference grid",
       gridOnToast: "Grid on: the yellow line is frame center — check alignment and weight shift",
+      btnMirror: "🪞 Mirror",
+      btnMirrorOn: "🪞 Mirror (On)",
+      mirrorNeedVideo: "Upload a video first to turn on mirror",
+      mirrorOnToast: "Mirror on: left and right swapped, like training in front of a mirror; skeleton/angles/pen flip with it, exported video stays unflipped",
       btnFullscreen: "⛶ Fullscreen",
       btnExitFullscreen: "⛶ Exit Fullscreen",
       btnPointPause: "⏸️ Pause at points",
@@ -1248,7 +1257,7 @@
       pointPauseHit: "⏸️ Paused at freeze point ",
       fullscreenUnsupported: "Fullscreen is not supported in this browser",
       fullscreenNeedVideo: "Upload a video first to go fullscreen",
-      kbdHint: "⌨️ Shortcuts: Space play/pause · ←/→ ±0.5s · ,/. frame step · F freeze · G grid · [ ] prev/next freeze point",
+      kbdHint: "⌨️ Shortcuts: Space play/pause · ←/→ ±0.5s · ,/. frame step · F freeze · G grid · M mirror · [ ] prev/next freeze point",
       zoomOff: "Off",
       zoomNeedPause: "Pause the video before setting a zoom",
       zoomTapHint: "Tap the frame to set the zoom focus",
@@ -1378,6 +1387,35 @@
     syncGridUI();
     if (gridOn) showNoteToast(t.gridOnToast);
   }
+  // ---- Mirror flip: left-right swapped review, like training in front
+  // of a mirror — check the other side's stance without re-filming. Only
+  // the <video> element flips (CSS); the overlay canvas stays unflipped
+  // and its drawing coordinates flip instead (drawPoseFrame /
+  // drawStrokeSeg), so angle-tag text stays readable. Pen input and zoom
+  // focus are stored in unmirrored video coordinates, so recorded
+  // strokes/zooms replay and export correctly whatever the mirror state;
+  // exported video is never flipped. Choice persists.
+  const MIRROR_KEY = 'formbuddy_mirror_v1';
+  let mirrorOn = false;
+  function loadMirrorPref() {
+    try { mirrorOn = localStorage.getItem(MIRROR_KEY) === '1'; } catch (e) { mirrorOn = false; }
+  }
+  function syncMirrorUI() {
+    const t = i18n[currentLang];
+    const btn = document.getElementById('btnMirror');
+    if (btn) { btn.innerText = mirrorOn ? t.btnMirrorOn : t.btnMirror; btn.setAttribute('aria-pressed', mirrorOn ? 'true' : 'false'); }
+    applyLiveZoom(lastLiveZoom); // re-compose video flip with any live punch-in
+  }
+  function toggleMirror() {
+    const t = i18n[currentLang];
+    if (!mirrorOn && (isDemoMode || !video.videoWidth)) { showNoteToast(t.mirrorNeedVideo); return; }
+    mirrorOn = !mirrorOn;
+    try { localStorage.setItem(MIRROR_KEY, mirrorOn ? '1' : '0'); } catch (e) {}
+    syncMirrorUI();
+    if (isReplaying && replayFreezeResults) drawPoseFrame(replayFreezeResults);
+    else redrawCurrentFrame(); // skeleton/strokes re-flip onto the mirrored picture
+    if (mirrorOn) showNoteToast(t.mirrorOnToast);
+  }
   // ---- Fullscreen review: fullscreen the player column (stage + seek /
   // freeze / grid controls), not the bare video, so the skeleton overlay
   // and every review control stay usable; the stage ResizeObserver
@@ -1454,7 +1492,13 @@
       octx.fillStyle = '#000';
       octx.fillRect(0, 0, out.width, out.height);
       const box = getMediaDisplayBox(video.videoWidth, video.videoHeight, stage.clientWidth, stage.clientHeight);
-      octx.drawImage(video, box.rx * dpr, box.ry * dpr, box.rw * dpr, box.rh * dpr);
+      if (mirrorOn) { // snapshot matches the mirrored screen; overlay text stays readable
+        octx.save(); octx.translate(out.width, 0); octx.scale(-1, 1);
+        octx.drawImage(video, box.rx * dpr, box.ry * dpr, box.rw * dpr, box.rh * dpr);
+        octx.restore();
+      } else {
+        octx.drawImage(video, box.rx * dpr, box.ry * dpr, box.rw * dpr, box.rh * dpr);
+      }
       octx.drawImage(canvas, 0, 0);
       if (gridOn) drawGridOnCanvas(octx, box, dpr); // snapshot matches what the coach sees
       out.toBlob((blob) => {
@@ -1570,21 +1614,38 @@
     if (currentBodyBBox && sw > 0 && sh > 0) {
       const fx = ((currentBodyBBox.minX + currentBodyBBox.maxX) / 2) / sw;
       const fy = ((currentBodyBBox.minY + currentBodyBBox.maxY) / 2) / sh;
-      return [Math.min(1, Math.max(0, fx)), Math.min(1, Math.max(0, fy))];
+      const fxc = Math.min(1, Math.max(0, fx));
+      // zoom focus is stored in unmirrored video coordinates (bbox is display-space)
+      return [mirrorOn ? 1 - fxc : fxc, Math.min(1, Math.max(0, fy))];
     }
     return [0.5, 0.5];
   }
   // Apply (or clear) the live punch-in: identical transform on video +
   // canvas + reference grid, so all three stay registered.
+  let lastLiveZoom = null; // re-applied when the mirror flips mid-zoom
   function applyLiveZoom(z) {
+    lastLiveZoom = (z && z.mag) ? z : null;
     if (!z || !z.mag) {
-      video.style.transform = ''; canvas.style.transform = ''; gridOverlay.style.transform = '';
+      video.style.transform = mirrorOn ? 'scaleX(-1)' : '';
+      canvas.style.transform = ''; gridOverlay.style.transform = '';
       video.style.transformOrigin = ''; canvas.style.transformOrigin = ''; gridOverlay.style.transformOrigin = '';
       return;
     }
-    const origin = `${z.fx * 100}% ${z.fy * 100}%`;
-    video.style.transformOrigin = origin; canvas.style.transformOrigin = origin; gridOverlay.style.transformOrigin = origin;
-    video.style.transform = `scale(${z.mag})`; canvas.style.transform = `scale(${z.mag})`; gridOverlay.style.transform = `scale(${z.mag})`;
+    // z.fx is unmirrored; canvas/grid zoom about its display position,
+    // the flipped video element needs its own origin so the same point
+    // lands under the canvas focus.
+    const fxd = mirrorOn ? 1 - z.fx : z.fx;
+    const origin = `${fxd * 100}% ${z.fy * 100}%`;
+    canvas.style.transformOrigin = origin; gridOverlay.style.transformOrigin = origin;
+    canvas.style.transform = `scale(${z.mag})`; gridOverlay.style.transform = `scale(${z.mag})`;
+    if (mirrorOn) {
+      const ox = (fxd + z.mag * z.fx) / (1 + z.mag);
+      video.style.transformOrigin = `${ox * 100}% ${z.fy * 100}%`;
+      video.style.transform = `scaleX(-1) scale(${z.mag})`;
+    } else {
+      video.style.transformOrigin = origin;
+      video.style.transform = `scale(${z.mag})`;
+    }
   }
   function clearLiveZoom() {
     zoomMag = 0; zoomFocus = [0.5, 0.5];
@@ -1886,6 +1947,8 @@
     syncSpeedUI();
     loadGridPref(); // reference grid: restore the coach's choice
     syncGridUI();
+    loadMirrorPref(); // mirror flip: restore the coach's choice
+    syncMirrorUI();
     loadPointPausePref(); // pause-at-freeze-points: restore the coach's choice
     syncPointPauseUI();
     renderTemplateChips();
@@ -2209,8 +2272,9 @@
     const box = getMediaDisplayBox(video.videoWidth, video.videoHeight, stageW, stageH);
     const landmarks = results.poseLandmarks;
 
+    const flipX = mirrorOn && !isExporting; // export burns the unmirrored picture
     const mappedPts = landmarks.map(pt => ({
-      x: box.rx + pt.x * box.rw,
+      x: box.rx + (flipX ? 1 - pt.x : pt.x) * box.rw,
       y: box.ry + pt.y * box.rh,
       visibility: pt.visibility
     }));
@@ -2259,9 +2323,9 @@
       // a good angle: a null redraw must leave lastAngles untouched, so a
       // later freeze never inherits a null that renders as a fake default.
       const t = i18n[currentLang];
-      if (lHip && lKnee && lAnkle) { const a = drawJointAngleMapped(lHip, lKnee, lAnkle, 'right', 'support', t.tagSupport); if (a != null) lastAngles.leftKnee = a; }
-      if (rHip && rKnee && rAnkle) { const a = drawJointAngleMapped(rHip, rKnee, rAnkle, 'left', 'kick', t.tagKick); if (a != null) lastAngles.rightKnee = a; }
-      if (rShoulder && rElbow && rHand) { const a = drawJointAngleMapped(rShoulder, rElbow, rHand, 'right', 'guard', t.tagGuard); if (a != null) lastAngles.guardElbow = a; }
+      if (lHip && lKnee && lAnkle) { const a = drawJointAngleMapped(lHip, lKnee, lAnkle, flipX ? 'left' : 'right', 'support', t.tagSupport); if (a != null) lastAngles.leftKnee = a; }
+      if (rHip && rKnee && rAnkle) { const a = drawJointAngleMapped(rHip, rKnee, rAnkle, flipX ? 'right' : 'left', 'kick', t.tagKick); if (a != null) lastAngles.rightKnee = a; }
+      if (rShoulder && rElbow && rHand) { const a = drawJointAngleMapped(rShoulder, rElbow, rHand, flipX ? 'left' : 'right', 'guard', t.tagGuard); if (a != null) lastAngles.guardElbow = a; }
     }
 
     if (showCOM && lHip && rHip && lHip.visibility > 0.5 && rHip.visibility > 0.5) {
@@ -2706,6 +2770,7 @@
     else if (key === 'f' || key === 'F') {
       if (currentRole === 'Coach' && !isDemoMode && video.videoWidth) freezeAndAnalyze();
     } else if (key === 'g' || key === 'G') toggleGrid();
+    else if (key === 'm' || key === 'M') toggleMirror();
     else if (key === '[') navFreezePoint(-1);
     else if (key === ']') navFreezePoint(1);
   }
@@ -2910,16 +2975,20 @@
     const rect = canvas.getBoundingClientRect();
     const cx = e.touches ? e.touches[0].clientX : e.clientX;
     const cy = e.touches ? e.touches[0].clientY : e.clientY;
-    return [(cx - rect.left) / rect.width, (cy - rect.top) / rect.height];
+    const u = (cx - rect.left) / rect.width;
+    // store unmirrored video coordinates even while drawing on the flip
+    return [mirrorOn ? 1 - u : u, (cy - rect.top) / rect.height];
   }
   function drawStrokeSeg(p0, p1, color, w) {
     if (!p0 || !p1) return;
     const sw = stage.clientWidth, sh = stage.clientHeight;
     ctx.strokeStyle = color; ctx.lineWidth = w;
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    const fx0 = (mirrorOn && !isExporting) ? 1 - p0[0] : p0[0];
+    const fx1 = (mirrorOn && !isExporting) ? 1 - p1[0] : p1[0];
     ctx.beginPath();
-    ctx.moveTo(p0[0] * sw, p0[1] * sh);
-    ctx.lineTo(p1[0] * sw, p1[1] * sh);
+    ctx.moveTo(fx0 * sw, p0[1] * sh);
+    ctx.lineTo(fx1 * sw, p1[1] * sh);
     ctx.stroke();
   }
   function drawFullStroke(s) {
@@ -3286,6 +3355,7 @@
     syncPointNavUI(); // prev/next freeze-point labels follow the language
     syncGridUI(); // reference-grid label follows the language
     syncFullscreenUI(); // fullscreen label follows the language
+    syncMirrorUI(); // mirror label follows the language
     syncPointPauseUI(); // pause-at-points label follows the language
     syncKbdHintUI(); // keyboard-shortcut hint follows the language
 
