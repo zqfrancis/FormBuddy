@@ -611,6 +611,7 @@
           <button id="btnGrid" title="参考网格：中线+三分线 / Reference grid: center + thirds" aria-pressed="false" onclick="toggleGrid()">▦ Grid</button>
           <button id="btnMirror" title="镜像翻转：像照镜子一样左右互换 / Mirror flip: left-right swapped, like a mirror" aria-pressed="false" onclick="toggleMirror()">🪞 Mirror</button>
           <button id="btnBrighten" title="提亮画面：暗光视频复查，点按切换 关/+/++ / Brighten: for dim videos, tap to cycle off/+/++" aria-pressed="false" onclick="cycleBrighten()">☀️ Brighten</button>
+          <button id="btnMute" title="原声开关：只关视频原声，语音点评不受影响 / Sound on/off: mutes only the video's own audio, voice feedback unaffected" aria-pressed="false" onclick="toggleMute()">🔊 Sound</button>
           <button id="btnFullscreen" title="全屏复查（画面+控制）/ Fullscreen review (stage + controls)" aria-pressed="false" onclick="toggleFullscreen()">⛶ Fullscreen</button>
           <span id="loopWrap" style="display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap;">
             <button id="btnLoopA" onclick="setLoopPoint('A')">🔁 Set A</button>
@@ -1048,6 +1049,10 @@
       btnBrighten2: "☀️ 提亮 ++",
       brightenNeedVideo: "先上传一段视频，才能提亮画面",
       brightenOnToast: "提亮已开：再点一下更亮，第三下关闭；保存截图跟随提亮，导出视频不提亮",
+      btnMute: "🔊 原声",
+      btnMuteOn: "🔇 已静音",
+      muteNeedVideo: "先上传一段视频，才能关原声",
+      muteOnToast: "已静音：只关视频原声，录制/回放的语音点评不受影响",
       btnFullscreen: "⛶ 全屏",
       btnExitFullscreen: "⛶ 退出全屏",
       btnPointPause: "⏸️ 定格点暂停",
@@ -1056,7 +1061,7 @@
       pointPauseHit: "⏸️ 已停在定格点 ",
       fullscreenUnsupported: "此浏览器不支持全屏",
       fullscreenNeedVideo: "先上传一段视频，才能全屏",
-      kbdHint: "⌨️ 快捷键：空格 播放/暂停 · ←/→ ±0.5秒 · ,/. 逐帧 · F 定格 · G 网格 · M 镜像 · B 提亮 · [ ] 上/下一个定格点",
+      kbdHint: "⌨️ 快捷键：空格 播放/暂停 · ←/→ ±0.5秒 · ,/. 逐帧 · F 定格 · G 网格 · M 镜像 · B 提亮 · U 静音 · [ ] 上/下一个定格点",
       zoomOff: "关闭",
       zoomNeedPause: "请先暂停视频再设特写",
       zoomTapHint: "点画面选特写焦点",
@@ -1260,6 +1265,10 @@
       btnBrighten2: "☀️ Brighten ++",
       brightenNeedVideo: "Upload a video first to brighten the picture",
       brightenOnToast: "Brighten on: tap again for brighter, a third tap turns it off; saved frames follow it, exported video stays unbrightened",
+      btnMute: "🔊 Sound",
+      btnMuteOn: "🔇 Muted",
+      muteNeedVideo: "Upload a video first to mute its sound",
+      muteOnToast: "Muted: only the video's own sound is off — recorded voice feedback in replay/export is unaffected",
       btnFullscreen: "⛶ Fullscreen",
       btnExitFullscreen: "⛶ Exit Fullscreen",
       btnPointPause: "⏸️ Pause at points",
@@ -1268,7 +1277,7 @@
       pointPauseHit: "⏸️ Paused at freeze point ",
       fullscreenUnsupported: "Fullscreen is not supported in this browser",
       fullscreenNeedVideo: "Upload a video first to go fullscreen",
-      kbdHint: "⌨️ Shortcuts: Space play/pause · ←/→ ±0.5s · ,/. frame step · F freeze · G grid · M mirror · B brighten · [ ] prev/next freeze point",
+      kbdHint: "⌨️ Shortcuts: Space play/pause · ←/→ ±0.5s · ,/. frame step · F freeze · G grid · M mirror · B brighten · U mute · [ ] prev/next freeze point",
       zoomOff: "Off",
       zoomNeedPause: "Pause the video before setting a zoom",
       zoomTapHint: "Tap the frame to set the zoom focus",
@@ -1457,6 +1466,36 @@
     try { localStorage.setItem(BRIGHTEN_KEY, String(brightenLevel)); } catch (e) {}
     syncBrightenUI();
     if (brightenLevel === 1) showNoteToast(t.brightenOnToast);
+  }
+  // ---- Mute original sound: dojo footage often carries shouting/music
+  // that blares while reviewing in class. This toggle mutes only the
+  // video's own audio for live review; recording/replay/export already
+  // force-mute the video and play the coach's voice separately, so they
+  // are unaffected — and their end-of-flow unmute restores this choice
+  // instead of always turning sound back on. Choice persists.
+  const MUTE_KEY = 'formbuddy_mute_v1';
+  let muteOn = false;
+  function loadMutePref() {
+    try { muteOn = localStorage.getItem(MUTE_KEY) === '1'; } catch (e) { muteOn = false; }
+  }
+  function syncMuteUI() {
+    const t = i18n[currentLang];
+    const btn = document.getElementById('btnMute');
+    if (btn) {
+      btn.innerText = muteOn ? t.btnMuteOn : t.btnMute;
+      btn.setAttribute('aria-pressed', muteOn ? 'true' : 'false');
+    }
+    // Never unmute mid-recording/replay/export (mic bleed / voice track);
+    // those flows restore muteOn when they finish.
+    if (!isRecording && !isReplaying && !isExporting) video.muted = muteOn;
+  }
+  function toggleMute() {
+    const t = i18n[currentLang];
+    if (!muteOn && (isDemoMode || !video.videoWidth)) { showNoteToast(t.muteNeedVideo); return; }
+    muteOn = !muteOn;
+    try { localStorage.setItem(MUTE_KEY, muteOn ? '1' : '0'); } catch (e) {}
+    syncMuteUI();
+    if (muteOn) showNoteToast(t.muteOnToast);
   }
   // ---- Fullscreen review: fullscreen the player column (stage + seek /
   // freeze / grid controls), not the bare video, so the skeleton overlay
@@ -1995,6 +2034,8 @@
     syncMirrorUI();
     loadBrightenPref(); // brighten: restore the coach's choice
     syncBrightenUI();
+    loadMutePref(); // mute: restore the coach's choice
+    syncMuteUI();
     loadPointPausePref(); // pause-at-freeze-points: restore the coach's choice
     syncPointPauseUI();
     renderTemplateChips();
@@ -2818,6 +2859,7 @@
     } else if (key === 'g' || key === 'G') toggleGrid();
     else if (key === 'm' || key === 'M') toggleMirror();
     else if (key === 'b' || key === 'B') cycleBrighten();
+    else if (key === 'u' || key === 'U') toggleMute();
     else if (key === '[') navFreezePoint(-1);
     else if (key === ']') navFreezePoint(1);
   }
@@ -3404,6 +3446,7 @@
     syncFullscreenUI(); // fullscreen label follows the language
     syncMirrorUI(); // mirror label follows the language
     syncBrightenUI(); // brighten label follows the language
+    syncMuteUI(); // mute label follows the language
     syncPointPauseUI(); // pause-at-points label follows the language
     syncKbdHintUI(); // keyboard-shortcut hint follows the language
 
@@ -3649,7 +3692,7 @@
       console.error('saveRecSession failed', err);
     } finally {
       recSession = null;
-      video.muted = false;
+      video.muted = muteOn; // restore the coach's sound choice
       video.loop = true; // restore looping that was disabled during recording
     }
   }
@@ -4371,7 +4414,7 @@
     applyPlaybackRate(playbackRate); // live speed takes over again after replay
     if (!isExporting) {
       video.pause();
-      video.muted = false;
+      video.muted = muteOn; // restore the coach's sound choice
       document.getElementById('freezeBanner').style.display = 'none';
       hideNoteSubtitle();
       hideDirectOverlay();
@@ -4537,7 +4580,7 @@
     exportZoom = null; // 6a
     applyPlaybackRate(playbackRate); // live speed takes over again after export
     video.style.display = 'block';
-    video.muted = false;
+    video.muted = muteOn; // restore the coach's sound choice
     document.getElementById('freezeBanner').style.display = 'none';
     hideDirectOverlay();
     redrawCurrentFrame();
