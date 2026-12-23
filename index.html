@@ -613,6 +613,7 @@
           <button id="btnBrighten" title="提亮画面：暗光视频复查，点按切换 关/+/++ / Brighten: for dim videos, tap to cycle off/+/++" aria-pressed="false" onclick="cycleBrighten()">☀️ Brighten</button>
           <button id="btnMute" title="原声开关：只关视频原声，语音点评不受影响 / Sound on/off: mutes only the video's own audio, voice feedback unaffected" aria-pressed="false" onclick="toggleMute()">🔊 Sound</button>
           <button id="btnFullscreen" title="全屏复查（画面+控制）/ Fullscreen review (stage + controls)" aria-pressed="false" onclick="toggleFullscreen()">⛶ Fullscreen</button>
+          <button id="btnRepeat" title="整段循环：开=播完自动重播，关=播到结尾停下 / Repeat: on replays from the start, off stops at the end" aria-pressed="true" onclick="toggleRepeat()">🔁 Repeat (On)</button>
           <span id="loopWrap" style="display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap;">
             <button id="btnLoopA" onclick="setLoopPoint('A')">🔁 Set A</button>
             <button id="btnLoopB" onclick="setLoopPoint('B')">Set B</button>
@@ -1053,6 +1054,10 @@
       btnMuteOn: "🔇 已静音",
       muteNeedVideo: "先上传一段视频，才能关原声",
       muteOnToast: "已静音：只关视频原声，录制/回放的语音点评不受影响",
+      btnRepeat: "🔁 整段循环",
+      btnRepeatOn: "🔁 整段循环（开）",
+      repeatNeedVideo: "先上传一段视频，才能关整段循环",
+      repeatOffToast: "整段循环已关：视频播到结尾会停下（A-B 循环不受影响）",
       btnFullscreen: "⛶ 全屏",
       btnExitFullscreen: "⛶ 退出全屏",
       btnPointPause: "⏸️ 定格点暂停",
@@ -1061,7 +1066,7 @@
       pointPauseHit: "⏸️ 已停在定格点 ",
       fullscreenUnsupported: "此浏览器不支持全屏",
       fullscreenNeedVideo: "先上传一段视频，才能全屏",
-      kbdHint: "⌨️ 快捷键：空格 播放/暂停 · ←/→ ±0.5秒 · ,/. 逐帧 · F 定格 · G 网格 · M 镜像 · B 提亮 · U 静音 · [ ] 上/下一个定格点",
+      kbdHint: "⌨️ 快捷键：空格 播放/暂停 · ←/→ ±0.5秒 · ,/. 逐帧 · F 定格 · G 网格 · M 镜像 · B 提亮 · U 静音 · L 整段循环 · [ ] 上/下一个定格点",
       zoomOff: "关闭",
       zoomNeedPause: "请先暂停视频再设特写",
       zoomTapHint: "点画面选特写焦点",
@@ -1269,6 +1274,10 @@
       btnMuteOn: "🔇 Muted",
       muteNeedVideo: "Upload a video first to mute its sound",
       muteOnToast: "Muted: only the video's own sound is off — recorded voice feedback in replay/export is unaffected",
+      btnRepeat: "🔁 Repeat",
+      btnRepeatOn: "🔁 Repeat (On)",
+      repeatNeedVideo: "Upload a video first to turn repeat off",
+      repeatOffToast: "Repeat off: the video will stop at the end (A-B loop unaffected)",
       btnFullscreen: "⛶ Fullscreen",
       btnExitFullscreen: "⛶ Exit Fullscreen",
       btnPointPause: "⏸️ Pause at points",
@@ -1277,7 +1286,7 @@
       pointPauseHit: "⏸️ Paused at freeze point ",
       fullscreenUnsupported: "Fullscreen is not supported in this browser",
       fullscreenNeedVideo: "Upload a video first to go fullscreen",
-      kbdHint: "⌨️ Shortcuts: Space play/pause · ←/→ ±0.5s · ,/. frame step · F freeze · G grid · M mirror · B brighten · U mute · [ ] prev/next freeze point",
+      kbdHint: "⌨️ Shortcuts: Space play/pause · ←/→ ±0.5s · ,/. frame step · F freeze · G grid · M mirror · B brighten · U mute · L repeat · [ ] prev/next freeze point",
       zoomOff: "Off",
       zoomNeedPause: "Pause the video before setting a zoom",
       zoomTapHint: "Tap the frame to set the zoom focus",
@@ -1496,6 +1505,38 @@
     try { localStorage.setItem(MUTE_KEY, muteOn ? '1' : '0'); } catch (e) {}
     syncMuteUI();
     if (muteOn) showNoteToast(t.muteOnToast);
+  }
+  // ---- Whole-video repeat: the <video> has always looped, so a clip
+  // never actually ends during review — the coach cannot play it once
+  // and stop at the final frame. This toggle keeps repeat on by default
+  // (the historical behavior) and lets the coach turn it off to stop at
+  // the end; the A-B segment loop is separate and unaffected.
+  // Recording/replay/export force loop off (timeline owns the playhead)
+  // and restore this choice when they finish — replay/export previously
+  // never restored it, silently killing repeat until reload. Persists.
+  const REPEAT_KEY = 'formbuddy_repeat_v1';
+  let repeatOn = true;
+  function loadRepeatPref() {
+    try { repeatOn = localStorage.getItem(REPEAT_KEY) !== '0'; } catch (e) { repeatOn = true; }
+  }
+  function syncRepeatUI() {
+    const t = i18n[currentLang];
+    const btn = document.getElementById('btnRepeat');
+    if (btn) {
+      btn.innerText = repeatOn ? t.btnRepeatOn : t.btnRepeat;
+      btn.setAttribute('aria-pressed', repeatOn ? 'true' : 'false');
+    }
+    // Never re-enable looping mid-recording/replay/export (timeline owns
+    // the playhead); those flows restore repeatOn when they finish.
+    if (!isRecording && !isReplaying && !isExporting) video.loop = repeatOn;
+  }
+  function toggleRepeat() {
+    const t = i18n[currentLang];
+    if (repeatOn && (isDemoMode || !video.videoWidth)) { showNoteToast(t.repeatNeedVideo); return; }
+    repeatOn = !repeatOn;
+    try { localStorage.setItem(REPEAT_KEY, repeatOn ? '1' : '0'); } catch (e) {}
+    syncRepeatUI();
+    if (!repeatOn) showNoteToast(t.repeatOffToast);
   }
   // ---- Fullscreen review: fullscreen the player column (stage + seek /
   // freeze / grid controls), not the bare video, so the skeleton overlay
@@ -2036,6 +2077,8 @@
     syncBrightenUI();
     loadMutePref(); // mute: restore the coach's choice
     syncMuteUI();
+    loadRepeatPref(); // repeat: restore the coach's choice
+    syncRepeatUI();
     loadPointPausePref(); // pause-at-freeze-points: restore the coach's choice
     syncPointPauseUI();
     renderTemplateChips();
@@ -2860,6 +2903,7 @@
     else if (key === 'm' || key === 'M') toggleMirror();
     else if (key === 'b' || key === 'B') cycleBrighten();
     else if (key === 'u' || key === 'U') toggleMute();
+    else if (key === 'l' || key === 'L') toggleRepeat();
     else if (key === '[') navFreezePoint(-1);
     else if (key === ']') navFreezePoint(1);
   }
@@ -3447,6 +3491,7 @@
     syncMirrorUI(); // mirror label follows the language
     syncBrightenUI(); // brighten label follows the language
     syncMuteUI(); // mute label follows the language
+    syncRepeatUI(); // repeat label follows the language
     syncPointPauseUI(); // pause-at-points label follows the language
     syncKbdHintUI(); // keyboard-shortcut hint follows the language
 
@@ -3693,7 +3738,7 @@
     } finally {
       recSession = null;
       video.muted = muteOn; // restore the coach's sound choice
-      video.loop = true; // restore looping that was disabled during recording
+      video.loop = repeatOn; // restore the coach's repeat choice
     }
   }
 
@@ -4415,6 +4460,7 @@
     if (!isExporting) {
       video.pause();
       video.muted = muteOn; // restore the coach's sound choice
+      video.loop = repeatOn; // restore the coach's repeat choice
       document.getElementById('freezeBanner').style.display = 'none';
       hideNoteSubtitle();
       hideDirectOverlay();
@@ -4581,6 +4627,7 @@
     applyPlaybackRate(playbackRate); // live speed takes over again after export
     video.style.display = 'block';
     video.muted = muteOn; // restore the coach's sound choice
+    video.loop = repeatOn; // restore the coach's repeat choice
     document.getElementById('freezeBanner').style.display = 'none';
     hideDirectOverlay();
     redrawCurrentFrame();
