@@ -596,6 +596,7 @@
 
       <div class="control-row">
         <div class="control-group" id="grpPlayback">
+          <button id="btnRestart" title="回到开头：播放中从头继续播，暂停时回到第一帧 / Restart: replay from the beginning, or return to the first frame when paused" onclick="restartVideo()">⏮ Restart</button>
           <button id="btnPlayPause" onclick="togglePlay()">⏯️ Play / Pause</button>
           <span id="speedWrap" style="display:inline-flex; align-items:center; gap:6px; font-size:0.85rem; font-weight:600;">
             <span id="speedLabel">🐢 Speed</span>
@@ -1054,6 +1055,9 @@
       btnMuteOn: "🔇 已静音",
       muteNeedVideo: "先上传一段视频，才能关原声",
       muteOnToast: "已静音：只关视频原声，录制/回放的语音点评不受影响",
+      btnRestart: "⏮ 从头播放",
+      restartNeedVideo: "先上传一段视频，才能回到开头",
+      restartBusy: "回放/导出中不能回到开头，等它结束再试",
       btnRepeat: "🔁 整段循环",
       btnRepeatOn: "🔁 整段循环（开）",
       repeatNeedVideo: "先上传一段视频，才能关整段循环",
@@ -1066,7 +1070,7 @@
       pointPauseHit: "⏸️ 已停在定格点 ",
       fullscreenUnsupported: "此浏览器不支持全屏",
       fullscreenNeedVideo: "先上传一段视频，才能全屏",
-      kbdHint: "⌨️ 快捷键：空格 播放/暂停 · ←/→ ±0.5秒 · ,/. 逐帧 · F 定格 · G 网格 · M 镜像 · B 提亮 · U 静音 · L 整段循环 · [ ] 上/下一个定格点",
+      kbdHint: "⌨️ 快捷键：空格 播放/暂停 · ←/→ ±0.5秒 · ,/. 逐帧 · F 定格 · G 网格 · M 镜像 · B 提亮 · U 静音 · L 整段循环 · R 从头 · [ ] 上/下一个定格点",
       zoomOff: "关闭",
       zoomNeedPause: "请先暂停视频再设特写",
       zoomTapHint: "点画面选特写焦点",
@@ -1274,6 +1278,9 @@
       btnMuteOn: "🔇 Muted",
       muteNeedVideo: "Upload a video first to mute its sound",
       muteOnToast: "Muted: only the video's own sound is off — recorded voice feedback in replay/export is unaffected",
+      btnRestart: "⏮ Restart",
+      restartNeedVideo: "Upload a video first to restart it",
+      restartBusy: "Cannot restart during replay/export — wait for it to finish",
       btnRepeat: "🔁 Repeat",
       btnRepeatOn: "🔁 Repeat (On)",
       repeatNeedVideo: "Upload a video first to turn repeat off",
@@ -1286,7 +1293,7 @@
       pointPauseHit: "⏸️ Paused at freeze point ",
       fullscreenUnsupported: "Fullscreen is not supported in this browser",
       fullscreenNeedVideo: "Upload a video first to go fullscreen",
-      kbdHint: "⌨️ Shortcuts: Space play/pause · ←/→ ±0.5s · ,/. frame step · F freeze · G grid · M mirror · B brighten · U mute · L repeat · [ ] prev/next freeze point",
+      kbdHint: "⌨️ Shortcuts: Space play/pause · ←/→ ±0.5s · ,/. frame step · F freeze · G grid · M mirror · B brighten · U mute · L repeat · R restart · [ ] prev/next freeze point",
       zoomOff: "Off",
       zoomNeedPause: "Pause the video before setting a zoom",
       zoomTapHint: "Tap the frame to set the zoom focus",
@@ -2717,6 +2724,41 @@
     logRecEvent({ type: 'seek', videoTime: Math.round(next * 1000) / 1000 });
   }
 
+  // Restart from the beginning: reviewing a clip again meant dragging the
+  // seeker back to the left edge (imprecise on a phone), and with repeat
+  // off the clip now actually ends. Playing (or ended) restarts and keeps
+  // playing; paused returns to the first frame and stays paused, with the
+  // seeked handler re-analyzing it for a Coach view. Recording logs the
+  // seek (and the play, when resuming from ended) so replay matches;
+  // replay/export own the playhead, so restart waits for them to finish.
+  function syncRestartUI() {
+    const btn = document.getElementById('btnRestart');
+    if (btn) btn.innerText = i18n[currentLang].btnRestart;
+  }
+  function restartVideo() {
+    const t = i18n[currentLang];
+    if (isDemoMode || !video.videoWidth) { showNoteToast(t.restartNeedVideo); return; }
+    if (isReplaying || isExporting) { showNoteToast(t.restartBusy); return; }
+    const wasPlaying = !video.paused || video.ended;
+    document.getElementById('freezeBanner').style.display = 'none';
+    teleStrokes = []; // pen layer belonged to the frame we are leaving
+    pointPauseLastT = null; // freeze-point crossing detection restarts at 0
+    if (zoomMag > 0) { // a punch-in focus does not carry back to frame one
+      zoomMag = 0; applyLiveZoom(null);
+      if (isRecording) logRecEvent({ type: 'zoom', videoTime: 0, mag: 0, fx: zoomFocus[0], fy: zoomFocus[1] });
+      syncZoomUI();
+    }
+    video.currentTime = 0;
+    updateSeekerUI();
+    logRecEvent({ type: 'seek', videoTime: 0 });
+    if (wasPlaying) {
+      if (video.ended) logRecEvent({ type: 'play', videoTime: 0 });
+      video.play().catch(() => {});
+      requestAnimationFrame(processVideoFrame);
+    }
+    syncPlayButton();
+  }
+
   async function triggerFrameAnalysis() {
     if (isDemoMode || currentRole !== 'Coach') return;
     if (!pose) return; // model never loaded: pause/seek stays silent (no
@@ -2904,6 +2946,7 @@
     else if (key === 'b' || key === 'B') cycleBrighten();
     else if (key === 'u' || key === 'U') toggleMute();
     else if (key === 'l' || key === 'L') toggleRepeat();
+    else if (key === 'r' || key === 'R') restartVideo();
     else if (key === '[') navFreezePoint(-1);
     else if (key === ']') navFreezePoint(1);
   }
@@ -3492,6 +3535,7 @@
     syncBrightenUI(); // brighten label follows the language
     syncMuteUI(); // mute label follows the language
     syncRepeatUI(); // repeat label follows the language
+    syncRestartUI(); // restart label follows the language
     syncPointPauseUI(); // pause-at-points label follows the language
     syncKbdHintUI(); // keyboard-shortcut hint follows the language
 
