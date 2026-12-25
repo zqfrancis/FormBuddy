@@ -745,9 +745,9 @@
 
     <div id="secLayerSettings" class="panel-section" style="display:none;">
       <h3 id="titleLayerSettings">⚙️ AI Layer Settings</h3>
-      <label style="display:block; margin-bottom:10px;"><input type="checkbox" id="showSkeleton" checked onchange="redrawCurrentFrame()" /> <span id="lblShowSkeleton">Skeleton Line (No Head)</span></label>
-      <label style="display:block; margin-bottom:10px;"><input type="checkbox" id="showAngles" checked onchange="redrawCurrentFrame()" /> <span id="lblShowAngles">Joint Angle Measurements</span></label>
-      <label style="display:block;"><input type="checkbox" id="showCOM" checked onchange="redrawCurrentFrame()" /> <span id="lblShowCOM">Center of Mass (COM)</span></label>
+      <label style="display:block; margin-bottom:10px;"><input type="checkbox" id="showSkeleton" checked onchange="onLayerToggle()" /> <span id="lblShowSkeleton">Skeleton Line (No Head)</span></label>
+      <label style="display:block; margin-bottom:10px;"><input type="checkbox" id="showAngles" checked onchange="onLayerToggle()" /> <span id="lblShowAngles">Joint Angle Measurements</span></label>
+      <label style="display:block;"><input type="checkbox" id="showCOM" checked onchange="onLayerToggle()" /> <span id="lblShowCOM">Center of Mass (COM)</span></label>
     </div>
 
     <div id="secAngleRecords" class="panel-section" style="display:none;">
@@ -1545,6 +1545,32 @@
     syncRepeatUI();
     if (!repeatOn) showNoteToast(t.repeatOffToast);
   }
+  // ---- AI layer settings persist: skeleton / angle tags / COM are the
+  // only review toggles that reset on every open, so a coach who turns
+  // the COM line or angle tags off had to redo it each session. The
+  // checkboxes themselves stay the single source of truth (drawPoseFrame
+  // and the demo renderer read them directly); this only saves/restores
+  // their state, so replay/export/snapshot keep following what is shown.
+  const LAYER_PREFS_KEY = 'formbuddy_layers_v1';
+  function loadLayerPrefs() {
+    try {
+      const p = JSON.parse(localStorage.getItem(LAYER_PREFS_KEY) || 'null');
+      if (!p || typeof p !== 'object') return;
+      if (typeof p.skeleton === 'boolean') document.getElementById('showSkeleton').checked = p.skeleton;
+      if (typeof p.angles === 'boolean') document.getElementById('showAngles').checked = p.angles;
+      if (typeof p.com === 'boolean') document.getElementById('showCOM').checked = p.com;
+    } catch (e) {}
+  }
+  function onLayerToggle() {
+    try {
+      localStorage.setItem(LAYER_PREFS_KEY, JSON.stringify({
+        skeleton: document.getElementById('showSkeleton').checked,
+        angles: document.getElementById('showAngles').checked,
+        com: document.getElementById('showCOM').checked
+      }));
+    } catch (e) {}
+    redrawCurrentFrame();
+  }
   // ---- Fullscreen review: fullscreen the player column (stage + seek /
   // freeze / grid controls), not the bare video, so the skeleton overlay
   // and every review control stay usable; the stage ResizeObserver
@@ -2088,6 +2114,7 @@
     syncRepeatUI();
     loadPointPausePref(); // pause-at-freeze-points: restore the coach's choice
     syncPointPauseUI();
+    loadLayerPrefs(); // AI layer settings: restore skeleton/angles/COM choices
     renderTemplateChips();
     renderCustomTplUi();
     loadSessions();
