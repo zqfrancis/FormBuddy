@@ -862,6 +862,36 @@
   let currentThemeMode = 'auto'; // 'auto', 'light', 'dark'
   let autoCheckTimer = null;
 
+  // ---- Header preferences persist: language / theme / view were the
+  // last top-bar choices resetting on every open, so a Chinese-speaking
+  // coach re-picked 中文 + Coach view (and a manual dark/light theme)
+  // every session. Saved on every switch, restored before the first
+  // render on load; each field is validated on its own, so a corrupt
+  // or partial record keeps the defaults for the rest.
+  const HEADER_PREFS_KEY = 'formbuddy_header_v1';
+  function saveHeaderPrefs() {
+    try {
+      localStorage.setItem(HEADER_PREFS_KEY, JSON.stringify({
+        lang: currentLang, theme: currentThemeMode, role: currentRole
+      }));
+    } catch (e) {}
+  }
+  function loadHeaderPrefs() {
+    try {
+      const p = JSON.parse(localStorage.getItem(HEADER_PREFS_KEY) || 'null');
+      if (p && typeof p === 'object') {
+        if (p.lang === 'en' || p.lang === 'zh') currentLang = p.lang;
+        if (p.theme === 'auto' || p.theme === 'light' || p.theme === 'dark') currentThemeMode = p.theme;
+        if (p.role === 'Student' || p.role === 'Coach') currentRole = p.role;
+      }
+    } catch (e) {}
+    // Always sync the selects: a browser may restore their previous
+    // display values on reload even when no prefs were ever saved.
+    document.getElementById('langSelect').value = currentLang;
+    document.getElementById('themeSelect').value = currentThemeMode;
+    document.getElementById('roleSelect').value = currentRole;
+  }
+
   let submittedVideos = []; // 存储提交给教练的视频记录
   let currentVideoFileName = "Kick Practice Video"; // 当前视频名称
 
@@ -1996,7 +2026,10 @@
   }
 
   function switchThemeMode(mode) {
+    if (mode !== 'auto' && mode !== 'light' && mode !== 'dark') return;
     currentThemeMode = mode;
+    document.getElementById('themeSelect').value = mode;
+    saveHeaderPrefs();
     applyThemeMode(mode);
   }
 
@@ -2086,9 +2119,10 @@
 
   window.addEventListener('load', () => {
     syncCanvasSize();
+    loadHeaderPrefs(); // header: restore language / theme / view choices
     initTheme();
-    switchLanguage('en');
-    switchRole('Student');
+    switchLanguage(currentLang);
+    switchRole(currentRole);
     renderTimelinePoints();
     renderSidebarCards();
     initDragEvents();
@@ -3536,7 +3570,10 @@
   }
 
   function switchLanguage(lang) {
+    if (lang !== 'en' && lang !== 'zh') return;
     currentLang = lang;
+    document.getElementById('langSelect').value = lang;
+    saveHeaderPrefs();
     const t = i18n[lang];
 
     document.getElementById('headerSubTitle').innerText = t.headerSubTitle;
@@ -3684,7 +3721,10 @@
   }
 
   function switchRole(role) {
+    if (role !== 'Student' && role !== 'Coach') return;
     currentRole = role;
+    document.getElementById('roleSelect').value = role;
+    saveHeaderPrefs();
     const isCoach = role === 'Coach';
     
     document.getElementById('studentPanel').style.display = isCoach ? 'none' : 'block';
