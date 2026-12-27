@@ -684,6 +684,11 @@
         </span>
       </h4>
       <div class="points-container" id="pointsContainer"></div>
+      <div id="undoPointsBar" style="display:none; align-items:center; gap:8px; flex-wrap:wrap; margin-top:8px; padding:8px 10px; border:1px dashed var(--border-input); border-radius:8px; font-size:0.85rem;">
+        <span id="undoPointsMsg"></span>
+        <button id="btnUndoPoints" onclick="undoPointsDelete()">↩️ Undo delete</button>
+        <button id="btnUndoPointsDismiss" aria-label="Dismiss" onclick="dismissUndoPoints()">✕</button>
+      </div>
     </div>
   </div>
 
@@ -968,6 +973,10 @@
       clearAllPoints: "🗑️ 清除全部定格点",
       confirmClearAllPoints: "确定清除全部定格点吗？",
       clearAllPointsYes: "确认清除",
+      deletedPointMsg: "已删除定格点 {time}",
+      clearedPointsMsg: "已清除全部 {n} 个定格点",
+      undoDelete: "↩️ 撤销删除",
+      undoDismiss: "关闭",
       videoTip: "💡 建议上传 15–20 秒的视频。",
       recOn: "🔴 录制中",
       recMuteNote: "🔇 录制时视频静音是故意的，防止声音串进麦克风",
@@ -1100,7 +1109,7 @@
       pointPauseHit: "⏸️ 已停在定格点 ",
       fullscreenUnsupported: "此浏览器不支持全屏",
       fullscreenNeedVideo: "先上传一段视频，才能全屏",
-      kbdHint: "⌨️ 快捷键：空格 播放/暂停 · ←/→ ±0.5秒 · ,/. 逐帧 · F 定格 · G 网格 · M 镜像 · B 提亮 · U 静音 · L 整段循环 · R 从头 · [ ] 上/下一个定格点",
+      kbdHint: "⌨️ 快捷键：空格 播放/暂停 · ←/→ ±0.5秒 · ,/. 逐帧 · F 定格 · G 网格 · M 镜像 · B 提亮 · U 静音 · L 整段循环 · R 从头 · [ ] 上/下一个定格点 · Ctrl+Z 撤销删除",
       zoomOff: "关闭",
       zoomNeedPause: "请先暂停视频再设特写",
       zoomTapHint: "点画面选特写焦点",
@@ -1191,6 +1200,10 @@
       clearAllPoints: "🗑️ Clear all freeze points",
       confirmClearAllPoints: "Clear all freeze points?",
       clearAllPointsYes: "Confirm clear",
+      deletedPointMsg: "Deleted freeze point {time}",
+      clearedPointsMsg: "Cleared all {n} freeze points",
+      undoDelete: "↩️ Undo delete",
+      undoDismiss: "Dismiss",
       videoTip: "💡 Tip: 15–20s videos work best.",
       recOn: "🔴 REC",
       recMuteNote: "🔇 Video muted during recording to avoid mic bleed",
@@ -1323,7 +1336,7 @@
       pointPauseHit: "⏸️ Paused at freeze point ",
       fullscreenUnsupported: "Fullscreen is not supported in this browser",
       fullscreenNeedVideo: "Upload a video first to go fullscreen",
-      kbdHint: "⌨️ Shortcuts: Space play/pause · ←/→ ±0.5s · ,/. frame step · F freeze · G grid · M mirror · B brighten · U mute · L repeat · R restart · [ ] prev/next freeze point",
+      kbdHint: "⌨️ Shortcuts: Space play/pause · ←/→ ±0.5s · ,/. frame step · F freeze · G grid · M mirror · B brighten · U mute · L repeat · R restart · [ ] prev/next freeze point · Ctrl+Z undo delete",
       zoomOff: "Off",
       zoomNeedPause: "Pause the video before setting a zoom",
       zoomTapHint: "Tap the frame to set the zoom focus",
@@ -2678,6 +2691,7 @@
       };
 
       freezePoints = [];
+      dismissUndoPoints(); // undo snapshot belongs to the previous video
       renderTimelinePoints();
       renderSidebarCards();
       syncCoachSteps(); // guide bar: a real video completes step 1
@@ -2920,6 +2934,7 @@
     };
 
     freezePoints.push(newPoint);
+    dismissUndoPoints(); // a new capture supersedes the pending undo snapshot
     teleStrokes = newPoint.strokes = []; // 5a: a fresh freeze starts with a blank pen layer
     renderTimelinePoints();
     renderSidebarCards();
@@ -2987,9 +3002,15 @@
     if (el) el.innerText = i18n[currentLang].kbdHint;
   }
   function handleShortcutKey(e) {
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
     const tgt = e.target;
     if (tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.tagName === 'SELECT' || tgt.isContentEditable)) return;
+    // Ctrl/Cmd+Z undoes the last freeze-point delete while its undo bar is
+    // up; in a text field it stays the field's own text undo (above).
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'z' || e.key === 'Z')) {
+      if (undoPointsSnapshot) { e.preventDefault(); undoPointsDelete(); }
+      return;
+    }
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     const key = e.key;
     const scrub = key === 'ArrowLeft' || key === 'ArrowRight' || key === ',' || key === '.';
     if (e.repeat && !scrub) return;
@@ -3023,6 +3044,59 @@
       updateStatus(currentRole === 'Coach' ? 'statusCoachView' : 'statusStudentView');
   }
 
+  // Undo delete (small improvement): the ✕ on a chip/card is one stray tap
+  // away from losing a captured point's angles for good (clear-all at least
+  // asks twice). Deleting — single point or clear-all — snapshots the list
+  // first and shows an undo bar for 15s (Ctrl/Cmd+Z works too). Only the
+  // most recent deletion is undoable; capturing a new point or loading
+  // another video drops the snapshot, since restoring it then would wipe
+  // the new point / resurrect the old video's points.
+  let undoPointsSnapshot = null; // { points, kind: 'one'|'all', timeStr, count }
+  let undoPointsTimer = null;
+
+  function armUndoPoints(pointsBefore, info) {
+    undoPointsSnapshot = { points: pointsBefore.slice(), ...info };
+    if (undoPointsTimer) clearTimeout(undoPointsTimer);
+    undoPointsTimer = setTimeout(dismissUndoPoints, 15000);
+    syncUndoBar();
+  }
+
+  function dismissUndoPoints() {
+    undoPointsSnapshot = null;
+    if (undoPointsTimer) { clearTimeout(undoPointsTimer); undoPointsTimer = null; }
+    syncUndoBar();
+  }
+
+  function syncUndoBar() {
+    const bar = document.getElementById('undoPointsBar');
+    if (!bar) return;
+    if (!undoPointsSnapshot) { bar.style.display = 'none'; return; }
+    const t = i18n[currentLang];
+    document.getElementById('undoPointsMsg').innerText = undoPointsSnapshot.kind === 'all'
+      ? t.clearedPointsMsg.replace('{n}', undoPointsSnapshot.count)
+      : t.deletedPointMsg.replace('{time}', undoPointsSnapshot.timeStr);
+    document.getElementById('btnUndoPoints').innerText = t.undoDelete;
+    document.getElementById('btnUndoPointsDismiss').setAttribute('aria-label', t.undoDismiss);
+    bar.style.display = 'flex';
+  }
+
+  function undoPointsDelete() {
+    if (!undoPointsSnapshot) return;
+    freezePoints = undoPointsSnapshot.points.slice();
+    dismissUndoPoints();
+    // If a restored point is the frame on screen, bring its banner and pen
+    // layer back too — delete hid/cleared both for the current point.
+    const cur = freezePoints.find(p => Math.abs(p.time - video.currentTime) < 0.05);
+    if (cur) {
+      teleStrokes = cur.strokes || [];
+      document.getElementById('freezeTime').innerText = cur.timeStr;
+      document.getElementById('freezeBanner').style.display = 'block';
+      redrawCurrentFrame();
+    }
+    renderTimelinePoints();
+    renderSidebarCards();
+  }
+
   function deletePoint(id, event) {
     if (event) event.stopPropagation();
     // Deleted-point cleanup (2026-11-04): clear-all already drops the pen
@@ -3031,6 +3105,7 @@
     // freeze banner behind, on a frame that no longer has a point.
     const deleted = freezePoints.find(p => p.id === id);
     const wasCurrent = deleted && (Math.abs(deleted.time - video.currentTime) < 0.05 || teleStrokes === deleted.strokes);
+    if (deleted) armUndoPoints(freezePoints, { kind: 'one', timeStr: deleted.timeStr });
     freezePoints = freezePoints.filter(p => p.id !== id);
     if (freezePoints.length === 0 || wasCurrent)
       document.getElementById('freezeBanner').style.display = 'none';
@@ -3048,6 +3123,7 @@
   function clearAllPoints() {
     if (!clearingAllPoints) { clearingAllPoints = true; renderTimelinePoints(); return; }
     clearingAllPoints = false;
+    if (freezePoints.length) armUndoPoints(freezePoints, { kind: 'all', count: freezePoints.length });
     freezePoints = [];
     teleStrokes = [];
     document.getElementById('freezeBanner').style.display = 'none';
@@ -3069,6 +3145,7 @@
     const unit = freezePoints.length > 1 ? t.unitPoints : t.unitPoint;
     document.getElementById('pointCount').innerText = `${freezePoints.length} ${unit}`;
     syncPointNavUI(); // prev/next labels + disabled state follow the point count
+    syncUndoBar(); // undo bar text follows the language (renderTimelinePoints runs on switch)
 
     if (freezePoints.length === 0) {
       container.innerHTML = `<span style="font-size:0.8rem; color:var(--text-muted);">${t.emptyPoints}</span>`;
@@ -4423,6 +4500,7 @@
         video.onloadeddata = () => { syncCanvasSize(); resolve(); };
       });
       freezePoints = [];
+      dismissUndoPoints(); // undo snapshot belongs to the previous video
       renderTimelinePoints();
       renderSidebarCards();
       syncCoachSteps(); // guide bar: session video loaded, step 1 done
