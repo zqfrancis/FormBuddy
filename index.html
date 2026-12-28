@@ -977,7 +977,7 @@
       clearedPointsMsg: "已清除全部 {n} 个定格点",
       undoDelete: "↩️ 撤销删除",
       undoDismiss: "关闭",
-      videoTip: "💡 建议上传 15–20 秒的视频。",
+      videoTip: "💡 建议上传 15–20 秒的视频。双击画面左右快退/快进 5 秒，中间播放/暂停。",
       recOn: "🔴 录制中",
       recMuteNote: "🔇 录制时视频静音是故意的，防止声音串进麦克风",
       replaying: "▶️ 同步回放中",
@@ -1097,6 +1097,8 @@
       btnRestart: "⏮ 从头播放",
       restartNeedVideo: "先上传一段视频，才能回到开头",
       restartBusy: "回放/导出中不能回到开头，等它结束再试",
+      seekBack5: "⏪ 后退 5 秒 → {time}",
+      seekFwd5: "⏩ 快进 5 秒 → {time}",
       btnRepeat: "🔁 整段循环",
       btnRepeatOn: "🔁 整段循环（开）",
       repeatNeedVideo: "先上传一段视频，才能关整段循环",
@@ -1204,7 +1206,7 @@
       clearedPointsMsg: "Cleared all {n} freeze points",
       undoDelete: "↩️ Undo delete",
       undoDismiss: "Dismiss",
-      videoTip: "💡 Tip: 15–20s videos work best.",
+      videoTip: "💡 Tip: 15–20s videos work best. Double-tap the frame sides to skip ∓5s, center to play/pause.",
       recOn: "🔴 REC",
       recMuteNote: "🔇 Video muted during recording to avoid mic bleed",
       replaying: "▶️ Replaying",
@@ -1324,6 +1326,8 @@
       btnRestart: "⏮ Restart",
       restartNeedVideo: "Upload a video first to restart it",
       restartBusy: "Cannot restart during replay/export — wait for it to finish",
+      seekBack5: "⏪ Back 5s → {time}",
+      seekFwd5: "⏩ Forward 5s → {time}",
       btnRepeat: "🔁 Repeat",
       btnRepeatOn: "🔁 Repeat (On)",
       repeatNeedVideo: "Upload a video first to turn repeat off",
@@ -2361,7 +2365,8 @@
       const clientY = e.touches ? e.touches[0].clientY : e.clientY;
       return {
         x: clientX - rect.left,
-        y: clientY - rect.top
+        y: clientY - rect.top,
+        w: rect.width
       };
     };
 
@@ -2386,10 +2391,17 @@
           draggingTag = box.key;
           dragStartPos = pos;
           activeOffsetStart = { ...tagOffsets[draggingTag] };
+          lastTapAt = 0; lastTapSide = null; // a tag drag is not half a double-tap
           if (e.cancelable) e.preventDefault();
-          break;
+          return;
         }
       }
+      // Double-tap skip / play-pause; ignore the synthetic mousedown a
+      // touch tap generates, and multi-touch (pinch) entirely.
+      if (e.touches && e.touches.length > 1) { lastTapAt = 0; lastTapSide = null; return; }
+      if (e.type === 'touchstart') lastTouchTapAt = Date.now();
+      else if (Date.now() - lastTouchTapAt < 700) return;
+      if (pos.w > 0) handleStageTap(pos.x / pos.w);
     };
 
     const onMove = (e) => {
@@ -2832,6 +2844,51 @@
       requestAnimationFrame(processVideoFrame);
     }
     syncPlayButton();
+  }
+
+  // Double-tap the frame (small improvement): on a phone the only way to
+  // jump a few seconds was dragging the seeker (imprecise) or tapping
+  // +-0.5s ten times. Double-tap the left/right third to skip -/+5s
+  // (playback keeps its state, unlike the fine-step buttons which pause),
+  // double-tap the center to play/pause. Pen mode, an armed zoom and
+  // angle-tag dragging keep priority (checked before this in onStart);
+  // replay/export own the playhead, so taps there do nothing. Recording
+  // logs the seek so replay lands on the same frame.
+  const DOUBLE_TAP_MS = 350;
+  const TAP_SKIP_SECS = 5;
+  let lastTapAt = 0;
+  let lastTapSide = null;
+  let lastTouchTapAt = 0; // swallow the synthetic mousedown after a touch
+  function seekBy(delta) {
+    const t = i18n[currentLang];
+    if (isDemoMode || !video.videoWidth || isReplaying || isExporting) return;
+    const wasPlaying = !video.paused && !video.ended;
+    const dur = Number.isFinite(video.duration) ? video.duration : 0;
+    let next = (video.currentTime || 0) + delta;
+    if (next < 0) next = 0;
+    if (dur > 0 && next > dur) next = dur;
+    document.getElementById('freezeBanner').style.display = 'none';
+    teleStrokes = []; // pen layer belonged to the frame we are leaving
+    pointPauseLastT = null; // freeze-point crossing detection restarts here
+    video.currentTime = next;
+    updateSeekerUI();
+    logRecEvent({ type: 'seek', videoTime: r2(next) });
+    showNoteToast((delta < 0 ? t.seekBack5 : t.seekFwd5).replace('{time}', formatTime(next)));
+    if (wasPlaying) requestAnimationFrame(processVideoFrame);
+    syncPlayButton();
+  }
+  function handleStageTap(nx) {
+    if (isDemoMode || !video.videoWidth || isReplaying || isExporting) { lastTapAt = 0; lastTapSide = null; return; }
+    const side = nx < 1 / 3 ? 'back' : (nx > 2 / 3 ? 'fwd' : 'mid');
+    const now = Date.now();
+    if (now - lastTapAt <= DOUBLE_TAP_MS && lastTapSide === side) {
+      lastTapAt = 0; lastTapSide = null;
+      if (side === 'back') seekBy(-TAP_SKIP_SECS);
+      else if (side === 'fwd') seekBy(TAP_SKIP_SECS);
+      else togglePlay();
+    } else {
+      lastTapAt = now; lastTapSide = side;
+    }
   }
 
   async function triggerFrameAnalysis() {
