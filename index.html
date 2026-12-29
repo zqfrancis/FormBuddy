@@ -188,6 +188,14 @@
     transition: background-color 0.3s ease, border-color 0.3s ease;
   }
   .seeker-box input[type="range"] { flex: 1; height: 24px; cursor: pointer; accent-color: #00ff87; }
+  /* Freeze-point markers on the seek bar: yellow dots at each captured
+     point's position; tap one to jump straight to that frame. */
+  .seeker-wrap { position: relative; flex: 1; display: flex; align-items: center; min-width: 60px; }
+  .seeker-wrap input[type="range"] { width: 100%; }
+  #seekMarkers { position: absolute; inset: 0; pointer-events: none; }
+  .seek-marker { position: absolute; top: 50%; width: 12px; height: 12px; padding: 0;
+    transform: translate(-50%, -50%); border-radius: 50%; background: #ffdd33;
+    border: 2px solid #111; cursor: pointer; pointer-events: auto; z-index: 2; }
   /* Fine-seek step buttons: numeric labels are language-neutral, never shrink away */
   .seeker-box button { flex-shrink: 0; white-space: nowrap; }
   /* Keyboard-shortcut hint: desktop coaches scrub/freeze far faster from the
@@ -588,7 +596,7 @@
         <span style="font-size:0.8rem; color:var(--text-muted);" id="lblTimeFine">Seek: </span>
         <button id="btnFrameBack" title="上一帧 / Previous frame" onclick="frameStep(-1)">◀ −1f</button>
         <button id="btnSeekBack" title="微调 −0.5 秒 / Fine step −0.5s" onclick="fineSeek(-0.5)">⏪ −0.5s</button>
-        <input type="range" id="videoSeeker" min="0" value="0" step="0.01" oninput="onSeekInput(this.value)" onchange="onSeekChange(this.value)" />
+        <span class="seeker-wrap"><input type="range" id="videoSeeker" min="0" value="0" step="0.01" oninput="onSeekInput(this.value)" onchange="onSeekChange(this.value)" /><span id="seekMarkers"></span></span>
         <button id="btnSeekFwd" title="微调 +0.5 秒 / Fine step +0.5s" onclick="fineSeek(0.5)">+0.5s ⏩</button>
         <button id="btnFrameFwd" title="下一帧 / Next frame" onclick="frameStep(1)">+1f ▶</button>
         <span id="timeDisplay" style="font-size:0.85rem; font-family:monospace; color:var(--text-main);">00:00.0 / 00:00.0</span>
@@ -954,6 +962,7 @@
       cardGuard: "💪 防守手肘关节：",
       timePoint: "⏱️ 定格时间点：",
       emptyPoints: "暂无节点，点击“抓取定格分析”即可标记。",
+      seekMarker: "定格点",
       emptyRecords: "点击“抓取定格分析”保存关节角度数据。",
       unitPoints: "个节点",
       unitPoint: "个节点",
@@ -1183,6 +1192,7 @@
       cardGuard: "💪 Guard Elbow Angle: ",
       timePoint: "⏱️ Freeze Time: ",
       emptyPoints: "No freeze points captured.",
+      seekMarker: "Freeze point",
       emptyRecords: "Click 'Freeze Frame and Analyze' to record joint angles.",
       unitPoints: "points",
       unitPoint: "point",
@@ -2720,6 +2730,7 @@
     syncCanvasSize();
     seeker.max = video.duration;
     updateSeekerUI(); // show total duration right after upload, not only once playing
+    syncSeekMarkers(); // marker positions need the duration
   });
 
   video.addEventListener('seeked', async () => {
@@ -3195,6 +3206,21 @@
     renderTimelinePoints();
   }
 
+  // Yellow dots on the seek bar at each freeze point, so a coach sees
+  // where the captured frames sit in the clip and can tap straight to one.
+  function syncSeekMarkers() {
+    const box = document.getElementById('seekMarkers');
+    if (!box) return;
+    const dur = video.duration;
+    if (!Number.isFinite(dur) || dur <= 0 || freezePoints.length === 0) { box.innerHTML = ''; return; }
+    const t = i18n[currentLang];
+    box.innerHTML = freezePoints.map(p => {
+      const pct = Math.min(100, Math.max(0, (p.time / dur) * 100));
+      const label = t.seekMarker + ' ' + p.timeStr;
+      return `<button type="button" class="seek-marker" style="left:${pct.toFixed(2)}%" title="${label}" aria-label="${label}" onclick="jumpToPoint(${p.time})"></button>`;
+    }).join('');
+  }
+
   function renderTimelinePoints() {
     const container = document.getElementById('pointsContainer');
     const t = i18n[currentLang];
@@ -3203,6 +3229,7 @@
     document.getElementById('pointCount').innerText = `${freezePoints.length} ${unit}`;
     syncPointNavUI(); // prev/next labels + disabled state follow the point count
     syncUndoBar(); // undo bar text follows the language (renderTimelinePoints runs on switch)
+    syncSeekMarkers(); // seek-bar dots follow add/delete/undo/language
 
     if (freezePoints.length === 0) {
       container.innerHTML = `<span style="font-size:0.8rem; color:var(--text-muted);">${t.emptyPoints}</span>`;
