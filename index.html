@@ -194,8 +194,9 @@
   .seeker-wrap input[type="range"] { width: 100%; }
   #seekMarkers { position: absolute; inset: 0; pointer-events: none; }
   .seek-marker { position: absolute; top: 50%; width: 12px; height: 12px; padding: 0;
-    transform: translate(-50%, -50%); border-radius: 50%; background: #ffdd33;
-    border: 2px solid #111; cursor: pointer; pointer-events: auto; z-index: 2; }
+    transform: translate(-50%, -50%); border-radius: 50%; background: #ffdd33 !important;
+    border: 2px solid #111 !important; cursor: pointer; pointer-events: auto; z-index: 2; }
+  .seek-marker:hover, .seek-marker:active { background: #ffdd33 !important; border-color: #111 !important; }
   /* Fine-seek step buttons: numeric labels are language-neutral, never shrink away */
   .seeker-box button { flex-shrink: 0; white-space: nowrap; }
   /* Keyboard-shortcut hint: desktop coaches scrub/freeze far faster from the
