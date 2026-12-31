@@ -204,6 +204,14 @@
     background: #111; color: #ffdd33; border: 1px solid #ffdd33; border-radius: 999px;
     padding: 2px 10px; font-size: 0.85rem; font-family: monospace; font-weight: 700;
     white-space: nowrap; pointer-events: none; z-index: 3; }
+  /* Drag-and-drop / paste-to-open: dragging a video file anywhere over
+     the page shows a full-screen dashed target; dropping (or pasting a
+     copied video file) opens it without hunting for the file picker. */
+  #dropOverlay { position: fixed; inset: 12px; z-index: 999; display: none;
+    align-items: center; justify-content: center; pointer-events: none;
+    border: 3px dashed #ffdd33; border-radius: 16px;
+    background: rgba(0,0,0,0.55); color: #ffdd33;
+    font-size: 1.3rem; font-weight: 700; text-align: center; padding: 20px; }
   /* Fine-seek step buttons: numeric labels are language-neutral, never shrink away */
   .seeker-box button { flex-shrink: 0; white-space: nowrap; }
   /* Keyboard-shortcut hint: desktop coaches scrub/freeze far faster from the
@@ -575,6 +583,7 @@
     <button id="installBannerHideBtn" onclick="dismissInstallBanner(true)">Don't show again</button>
     <button id="installBannerCloseBtn" onclick="dismissInstallBanner(false)" aria-label="Close">✕</button>
   </div>
+  <div id="dropOverlay"><span id="dropOverlayText">📥 Drop the video to open it</span></div>
   <div id="player-container">
     <div class="video-wrapper" id="stage">
       <video id="videoPlayer" crossorigin="anonymous" loop playsinline webkit-playsinline style="display:none;"></video>
@@ -736,6 +745,7 @@
       <div style="margin-top:12px;">
         <div id="titleCoachUpload" style="font-weight:700; margin-bottom:6px;">📤 Upload Video Directly</div>
         <input type="file" id="coachVideoInput" accept="video/*" onchange="loadUserVideo(event)" style="width:100%;" />
+        <div id="dropHintCoach" style="font-size:0.78rem; color:var(--text-muted); margin-top:6px;">💡 Or drag a video file onto the page, or paste one (Ctrl+V).</div>
       </div>
     </div>
 
@@ -994,7 +1004,12 @@
       clearedPointsMsg: "已清除全部 {n} 个定格点",
       undoDelete: "↩️ 撤销删除",
       undoDismiss: "关闭",
-      videoTip: "💡 建议上传 15–20 秒的视频。双击画面左右快退/快进 5 秒，中间播放/暂停。",
+      videoTip: "💡 建议上传 15–20 秒的视频。双击画面左右快退/快进 5 秒，中间播放/暂停。电脑上也可把视频文件拖到页面上、或复制后粘贴（Ctrl+V）直接打开。",
+      dropOverlay: "📥 松手打开这个视频",
+      dropHint: "💡 也可以把视频文件拖到页面上、或复制后粘贴（Ctrl+V）直接打开。",
+      dropNotVideo: "这不是视频文件，拖一个视频进来吧",
+      dropBusy: "录制/回放/导出中不能换视频，等它结束再试",
+      dropLoaded: "✅ 已打开 {name}",
       recOn: "🔴 录制中",
       recMuteNote: "🔇 录制时视频静音是故意的，防止声音串进麦克风",
       replaying: "▶️ 同步回放中",
@@ -1224,7 +1239,12 @@
       clearedPointsMsg: "Cleared all {n} freeze points",
       undoDelete: "↩️ Undo delete",
       undoDismiss: "Dismiss",
-      videoTip: "💡 Tip: 15–20s videos work best. Double-tap the frame sides to skip ∓5s, center to play/pause.",
+      videoTip: "💡 Tip: 15–20s videos work best. Double-tap the frame sides to skip ∓5s, center to play/pause. On a computer you can also drag a video file onto the page, or paste one (Ctrl+V).",
+      dropOverlay: "📥 Drop the video to open it",
+      dropHint: "💡 Or drag a video file onto the page, or paste one (Ctrl+V).",
+      dropNotVideo: "That is not a video file — drop a video instead",
+      dropBusy: "Cannot switch videos while recording / replaying / exporting",
+      dropLoaded: "✅ Opened {name}",
       recOn: "🔴 REC",
       recMuteNote: "🔇 Video muted during recording to avoid mic bleed",
       replaying: "▶️ Replaying",
@@ -2697,9 +2717,73 @@
     }
   }
 
+  // Drag-and-drop / paste-to-open (2026-12-31): opening a clip meant
+  // hunting for the file picker every time. A video file dragged anywhere
+  // over the page (full-screen dashed target) or pasted with Ctrl+V now
+  // opens through the same path as the pickers. Switching videos mid
+  // recording/replay/export is refused — the timeline owns the player.
+  function isVideoFile(file) {
+    if (!file) return false;
+    if (file.type && file.type.indexOf('video/') === 0) return true;
+    return /\.(mp4|mov|m4v|webm|ogv)$/i.test(file.name || '');
+  }
   function loadUserVideo(e) {
     const file = e.target.files[0];
-    if (file) {
+    if (file) loadVideoFile(file, false);
+  }
+  function openDroppedFiles(files) {
+    const list = Array.prototype.slice.call(files || []);
+    const file = list.find(isVideoFile);
+    if (!file) {
+      if (list.length) showNoteToast(i18n[currentLang].dropNotVideo);
+      return false;
+    }
+    return loadVideoFile(file, true);
+  }
+  let dragDepth = 0;
+  function syncDropOverlay() {
+    const el = document.getElementById('dropOverlay');
+    if (!el) return;
+    el.style.display = dragDepth > 0 ? 'flex' : 'none';
+    const txt = document.getElementById('dropOverlayText');
+    if (txt) txt.innerText = i18n[currentLang].dropOverlay;
+  }
+  function dragHasFiles(e) {
+    return !!(e.dataTransfer && e.dataTransfer.types &&
+      Array.prototype.indexOf.call(e.dataTransfer.types, 'Files') >= 0);
+  }
+  window.addEventListener('dragenter', (e) => {
+    if (!dragHasFiles(e)) return;
+    e.preventDefault(); dragDepth++; syncDropOverlay();
+  });
+  window.addEventListener('dragover', (e) => {
+    if (dragHasFiles(e)) e.preventDefault(); // allow the drop
+  });
+  window.addEventListener('dragleave', (e) => {
+    if (!dragHasFiles(e)) return;
+    dragDepth = Math.max(0, dragDepth - 1); syncDropOverlay();
+  });
+  window.addEventListener('drop', (e) => {
+    if (!dragHasFiles(e)) return;
+    e.preventDefault(); dragDepth = 0; syncDropOverlay();
+    openDroppedFiles(e.dataTransfer.files);
+  });
+  document.addEventListener('paste', (e) => {
+    const tg = e.target;
+    if (tg && (tg.tagName === 'INPUT' || tg.tagName === 'TEXTAREA' ||
+        tg.tagName === 'SELECT' || tg.isContentEditable)) return;
+    const files = (e.clipboardData && e.clipboardData.files) || [];
+    if (!Array.prototype.slice.call(files).find(isVideoFile)) return;
+    e.preventDefault();
+    openDroppedFiles(files);
+  });
+  function loadVideoFile(file, announce) {
+    if (!file) return false;
+    if (isRecording || isReplaying || isExporting) {
+      showNoteToast(i18n[currentLang].dropBusy);
+      return false;
+    }
+    {
       isDemoMode = false;
       currentVideoFileName = file.name;
       currentVideoFile = file;
@@ -2728,6 +2812,8 @@
       clearLiveZoom(); syncZoomUI(); // 6a: a new video starts unzoomed
       clearLoop(); // A-B loop points belong to the previous video
       pointPauseLastT = null; // freeze-point crossing detection restarts on the new video
+      if (announce) showNoteToast(i18n[currentLang].dropLoaded.replace('{name}', file.name));
+      return true;
     }
   }
 
@@ -3840,6 +3926,8 @@
     document.getElementById('titleSessions').innerText = t.titleSessions;
     document.getElementById('titleTemplates').innerText = t.titleTemplates;
     document.getElementById('videoTip').innerText = t.videoTip;
+    document.getElementById('dropHintCoach').innerText = t.dropHint; // drag/paste hint follows the language
+    syncDropOverlay(); // drop target text follows the language
     renderSessionList();
     
     const coachSelect = document.getElementById('submissionSelect');
