@@ -204,6 +204,11 @@
     background: #111; color: #ffdd33; border: 1px solid #ffdd33; border-radius: 999px;
     padding: 2px 10px; font-size: 0.85rem; font-family: monospace; font-weight: 700;
     white-space: nowrap; pointer-events: none; z-index: 3; }
+  /* Go-to-time: a small timecode box in the playback group, so jumping to
+     the second a student mentioned needs no seeker dragging. */
+  #goToWrap { display: inline-flex; align-items: center; gap: 6px; }
+  #goToInput { width: 84px; text-align: center; font-family: monospace; cursor: text; }
+  #goToWrap button { flex: 0 0 auto; white-space: nowrap; }
   /* Drag-and-drop / paste-to-open: dragging a video file anywhere over
      the page shows a full-screen dashed target; dropping (or pasting a
      copied video file) opens it without hunting for the file picker. */
@@ -646,6 +651,7 @@
             <button id="btnLoopClear" style="display:none;" onclick="clearLoop()">Clear loop</button>
             <span id="loopStatus" style="font-size:0.85rem; font-weight:600; font-family:monospace;"></span>
           </span>
+          <span id="goToWrap"><input id="goToInput" type="text" placeholder="0:12.5" title="跳到指定时间：可填 12.5、0:12.5 或 1:05，回车确认 / Jump to a time: 12.5, 0:12.5 or 1:05, then Enter" aria-label="Jump to time" onkeydown="if (event.key === 'Enter') goToTime()" /><button id="btnGoTo" title="跳到输入的时间 / Jump to the typed time" onclick="goToTime()">⏱ Go</button></span>
           <button id="playFeedbackBtn" style="display:none;" onclick="playFeedback()">▶️ Play Audio</button>
         </div>
         <div class="control-group" id="grpFreeze">
@@ -1131,6 +1137,12 @@
       restartBusy: "回放/导出中不能回到开头，等它结束再试",
       seekBack5: "⏪ 后退 5 秒 → {time}",
       seekFwd5: "⏩ 快进 5 秒 → {time}",
+      btnGoTo: "⏱ 跳到",
+      goToTitle: "跳到指定时间：可填 12.5、0:12.5 或 1:05，回车确认",
+      goToNeedVideo: "先上传一段视频，才能跳到指定时间",
+      goToBusy: "回放/导出中不能跳时间，等它结束再试",
+      goToInvalid: "时间没看懂，填 12.5、0:12.5 或 1:05 这样的格式",
+      goToDone: "⏱ 已跳到 {time}",
       btnRepeat: "🔁 整段循环",
       btnRepeatOn: "🔁 整段循环（开）",
       repeatNeedVideo: "先上传一段视频，才能关整段循环",
@@ -1366,6 +1378,12 @@
       restartBusy: "Cannot restart during replay/export — wait for it to finish",
       seekBack5: "⏪ Back 5s → {time}",
       seekFwd5: "⏩ Forward 5s → {time}",
+      btnGoTo: "⏱ Go",
+      goToTitle: "Jump to a time: type 12.5, 0:12.5 or 1:05, then Enter",
+      goToNeedVideo: "Upload a video first to jump to a time",
+      goToBusy: "Cannot jump during replay/export — wait for it to finish",
+      goToInvalid: "Could not read that time — try 12.5, 0:12.5 or 1:05",
+      goToDone: "⏱ Jumped to {time}",
       btnRepeat: "🔁 Repeat",
       btnRepeatOn: "🔁 Repeat (On)",
       repeatNeedVideo: "Upload a video first to turn repeat off",
@@ -3018,6 +3036,52 @@
     if (wasPlaying) requestAnimationFrame(processVideoFrame);
     syncPlayButton();
   }
+  // Go-to-time (small improvement): a student says "the kick at 12 seconds"
+  // and the coach had to drag the seeker and guess. Type 12.5, 0:12.5 or
+  // 1:05 in the playback group and land exactly there; playback keeps its
+  // state (like seekBy), the target clamps to the clip, and recording logs
+  // the seek so replay lands on the same frame. Replay/export own the
+  // playhead, so jumping waits for them to finish.
+  function parseGoToTime(str) {
+    if (typeof str !== 'string') return null;
+    const txt = str.trim().replace(/：/g, ':');
+    let m = txt.match(/^(\d+(?:\.\d+)?)$/);
+    if (m) return parseFloat(m[1]);
+    m = txt.match(/^(\d+):([0-5]?\d(?:\.\d+)?)$/);
+    if (m) return parseInt(m[1], 10) * 60 + parseFloat(m[2]);
+    m = txt.match(/^(\d+):([0-5]\d):([0-5]\d(?:\.\d+)?)$/);
+    if (m) return parseInt(m[1], 10) * 3600 + parseInt(m[2], 10) * 60 + parseFloat(m[3]);
+    return null;
+  }
+  function syncGoToUI() {
+    const t = i18n[currentLang];
+    const btn = document.getElementById('btnGoTo');
+    const input = document.getElementById('goToInput');
+    if (btn) btn.innerText = t.btnGoTo;
+    if (input) { input.title = t.goToTitle; input.setAttribute('aria-label', t.goToTitle); }
+  }
+  function goToTime() {
+    const t = i18n[currentLang];
+    if (isDemoMode || !video.videoWidth) { showNoteToast(t.goToNeedVideo); return; }
+    if (isReplaying || isExporting) { showNoteToast(t.goToBusy); return; }
+    const input = document.getElementById('goToInput');
+    const target = parseGoToTime(input ? input.value : '');
+    if (target === null) { showNoteToast(t.goToInvalid); return; }
+    const wasPlaying = !video.paused && !video.ended;
+    const dur = Number.isFinite(video.duration) ? video.duration : 0;
+    let next = target;
+    if (dur > 0 && next > dur) next = dur;
+    document.getElementById('freezeBanner').style.display = 'none';
+    teleStrokes = []; // pen layer belonged to the frame we are leaving
+    pointPauseLastT = null; // freeze-point crossing detection restarts here
+    video.currentTime = next;
+    updateSeekerUI();
+    logRecEvent({ type: 'seek', videoTime: Math.round(next * 1000) / 1000 });
+    showNoteToast(t.goToDone.replace('{time}', formatTime(next)));
+    if (input) input.blur(); // drop the phone keyboard once landed
+    if (wasPlaying) requestAnimationFrame(processVideoFrame);
+    syncPlayButton();
+  }
   function handleStageTap(nx) {
     if (isDemoMode || !video.videoWidth || isReplaying || isExporting) { lastTapAt = 0; lastTapSide = null; return; }
     const side = nx < 1 / 3 ? 'back' : (nx > 2 / 3 ? 'fwd' : 'mid');
@@ -3891,6 +3955,7 @@
     syncMuteUI(); // mute label follows the language
     syncRepeatUI(); // repeat label follows the language
     syncRestartUI(); // restart label follows the language
+    syncGoToUI(); // go-to-time label/title follow the language
     syncPointPauseUI(); // pause-at-points label follows the language
     syncKbdHintUI(); // keyboard-shortcut hint follows the language
 
